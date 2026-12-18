@@ -13,8 +13,19 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Si existe backend/.env (en el servidor de internet) sus valores se cargan como variables de entorno.
+# No pisa las que ya estén definidas, así que iniciar_servidor.bat y la terminal siguen mandando.
+load_dotenv(BASE_DIR / ".env", override=False)
+
+
+def _lista(variable, por_defecto=""):
+    """Lee una variable de entorno con valores separados por comas."""
+    return [v.strip() for v in os.environ.get(variable, por_defecto).split(",") if v.strip()]
 
 
 # Quick-start development settings - unsuitable for production
@@ -26,7 +37,20 @@ SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "solo-para-desarrollo-cambiar-e
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
 
-ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+ALLOWED_HOSTS = _lista("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+
+# Orígenes con https desde los que se aceptan formularios (el admin). Ej: https://usuario.pythonanywhere.com
+CSRF_TRUSTED_ORIGINS = _lista("DJANGO_CSRF_TRUSTED_ORIGINS")
+
+# PythonAnywhere atiende el https y le pasa la petición a Django por http con esta cabecera.
+# Con esto Django sabe que la conexión original era segura y arma los links (QR, admin) con https.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Solo en un servidor con https: las cookies del admin viajan únicamente cifradas.
+# En la red local (http) se deja apagado o el login del admin dejaría de funcionar.
+if os.environ.get("DJANGO_HTTPS") == "1":
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 
 # Application definition
@@ -47,6 +71,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -121,6 +146,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -136,6 +162,17 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAdminUser"],
 }
 
-# URL donde corre Angular. Se usa para armar el link que va dentro del QR de cada mesa.
-FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:4200")
-CORS_ALLOWED_ORIGINS = [FRONTEND_URL]
+# Frontend de Angular ya compilado (npm run build). En el servidor Django lo entrega
+# por el mismo puerto que la API, así los equipos de la red solo necesitan una dirección.
+FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist" / "frontend" / "browser"
+WHITENOISE_ROOT = FRONTEND_DIST if FRONTEND_DIST.exists() else None
+WHITENOISE_INDEX_FILE = True
+
+# En la red local se usa http, no https; esta cabecera solo genera avisos en la consola del navegador.
+SECURE_CROSS_ORIGIN_OPENER_POLICY = None
+
+# URL del frontend para armar el link del QR de cada mesa.
+# En desarrollo Angular corre aparte en el puerto 4200. En el servidor se deja vacía
+# y el QR usa la misma dirección con la que se abrió la página (ej: http://192.168.1.20:8000).
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:4200" if DEBUG else "")
+CORS_ALLOWED_ORIGINS = [FRONTEND_URL] if FRONTEND_URL else []

@@ -1,13 +1,14 @@
 import { CurrencyPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, computed, inject, input, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { switchMap, timer } from 'rxjs';
+import { map, switchMap, timer } from 'rxjs';
 
 import { CarritoService } from '../../core/carrito.service';
 import { ClienteService } from '../../core/cliente.service';
-import { Categoria, CuentaMesa, EstadoPedido, Mesa, TipoLlamado } from '../../core/models';
+import { Categoria, CuentaMesa, EstadoPedido, Mesa, Plato, TipoLlamado } from '../../core/models';
+import { reducirMovimiento } from '../../core/movimiento';
 
 type Vista = 'carta' | 'cuenta';
 
@@ -34,16 +35,27 @@ export class MesaPage implements OnInit {
   readonly carrito = inject(CarritoService);
 
   readonly pasos = PASOS;
+  // Siluetas de la carta mientras carga: 2 categorías con 3 y 2 platos
+  readonly esqueleto = [[1, 2, 3], [1, 2]];
+  // Barra "Revisar pedido": destino del punto que vuela al agregar un plato
+  private readonly barraCarrito = viewChild<ElementRef<HTMLElement>>('barraCarrito');
+  // Último pedido enviado desde este celular: solo esa comanda sale "impresa" en Mi cuenta
+  readonly ultimoEnviado = signal<number | null>(null);
   readonly mesa = signal<Mesa | null>(null);
   readonly categorias = signal<Categoria[]>([]);
-  readonly cuenta = signal<CuentaMesa>({ pedidos: [], total: '0' });
+  readonly cuenta = signal<CuentaMesa>({ pedidos: [], total: '0', llamados_pendientes: [] });
   readonly vista = signal<Vista>('carta');
   readonly carritoAbierto = signal(false);
   readonly enviando = signal(false);
   readonly error = signal<string | null>(null);
   readonly aviso = signal<string | null>(null);
-  // Llamados enviados hace poco. Mientras estén aquí el botón muestra que ya se avisó.
+  // Llamados sin atender. Lo decide el servidor en cada consulta de la cuenta; al tocar el botón
+  // se marca enseguida y la siguiente consulta lo confirma o lo libera.
   readonly llamadosEnviados = signal<TipoLlamado[]>([]);
+  // Llamados cuyo POST sigue en camino, y la hora en que el servidor confirmó cada uno.
+  // Sirven para que una consulta que salió antes del llamado no apague el botón por error.
+  private llamadosEnVuelo = new Set<TipoLlamado>();
+  private llamadosConfirmadosEn = new Map<TipoLlamado, number>();
   nota = '';
 
   readonly pedidosEnCurso = computed(
@@ -61,10 +73,19 @@ export class MesaPage implements OnInit {
     // Consulta la cuenta cada 10 segundos para que el cliente vea cómo avanza su pedido.
     timer(0, 10_000)
       .pipe(
-        switchMap(() => this.api.cuenta(this.token())),
+        switchMap(() => {
+          const pedidaEn = Date.now();
+          return this.api.cuenta(this.token()).pipe(map((c) => ({ c, pedidaEn })));
+        }),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe({ next: (c) => this.cuenta.set(c), error: () => {} });
+      .subscribe({
+        next: ({ c, pedidaEn }) => {
+          this.cuenta.set(c);
+          this.sincronizarLlamados(c.llamados_pendientes, pedidaEn);
+        },
+        error: () => {},
+      });
   }
 
   pasoActual(estado: EstadoPedido): number {
@@ -85,7 +106,11 @@ export class MesaPage implements OnInit {
         this.nota = '';
         this.carritoAbierto.set(false);
         this.enviando.set(false);
+        this.ultimoEnviado.set(pedido.id);
+        // Pasada la animación se olvida, para que no se repita al volver a la pestaña
+        setTimeout(() => this.ultimoEnviado.set(null), 1000);
         this.cuenta.update((c) => ({
+          ...c,
           pedidos: [...c.pedidos, pedido],
           total: String(Number(c.total) + Number(pedido.total)),
         }));
@@ -103,21 +128,80 @@ export class MesaPage implements OnInit {
     });
   }
 
+  /** Agrega el plato al carrito y lanza un punto naranja desde el botón hasta la barra del pedido. */
+  agregar(plato: Plato, evento: MouseEvent): void {
+    // Se mide antes de agregar: "Agregar" se cambia por el contador apenas se actualiza la vista
+    const origen = (evento.currentTarget as HTMLElement).getBoundingClientRect();
+    this.carrito.agregar(plato);
+    this.volarAlCarrito(origen);
+  }
+
+  private volarAlCarrito(origen: DOMRect): void {
+    if (reducirMovimiento()) return;
+    const barra = this.barraCarrito()?.nativeElement.getBoundingClientRect();
+    // Con el primer plato la barra aún no existe: el punto va al centro inferior de la pantalla
+    const destinoX = barra ? barra.left + barra.width / 2 : window.innerWidth / 2;
+    const destinoY = barra ? barra.top + barra.height / 2 : window.innerHeight - 40;
+    const x0 = origen.left + origen.width / 2;
+    const y0 = origen.top + origen.height / 2;
+
+    // Dos capas: la de afuera se mueve en X a ritmo parejo y la de adentro en Y con una curva
+    // que primero sube y luego cae. Juntas dibujan un arco.
+    const capaX = document.createElement('div');
+    capaX.className = 'punto-vuelo';
+    capaX.style.left = `${x0}px`;
+    capaX.style.top = `${y0}px`;
+    const punto = document.createElement('span');
+    capaX.appendChild(punto);
+    document.body.appendChild(capaX);
+
+    const duracion = 400;
+    capaX.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${destinoX - x0}px)` }], {
+      duration: duracion,
+      easing: 'linear',
+      fill: 'forwards',
+    });
+    capaX.animate([{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], { duration: duracion, fill: 'forwards' });
+    punto
+      .animate([{ transform: 'translateY(0)' }, { transform: `translateY(${destinoY - y0}px)` }], {
+        duration: duracion,
+        easing: 'cubic-bezier(.35, -0.9, .75, 1)',
+        fill: 'forwards',
+      })
+      .finished.finally(() => capaX.remove());
+  }
+
   yaLlamado(tipo: TipoLlamado): boolean {
     return this.llamadosEnviados().includes(tipo);
   }
 
   llamar(tipo: TipoLlamado): void {
     if (this.yaLlamado(tipo)) return;
+    // Se marca de una vez para que el cliente vea respuesta sin esperar a la siguiente consulta.
+    this.llamadosEnVuelo.add(tipo);
+    this.llamadosEnviados.update((l) => [...l, tipo]);
     this.api.llamar(this.token(), tipo).subscribe({
       next: () => {
-        this.llamadosEnviados.update((l) => [...l, tipo]);
+        this.llamadosEnVuelo.delete(tipo);
+        this.llamadosConfirmadosEn.set(tipo, Date.now());
         this.mostrarAviso(tipo === 'cuenta' ? 'Ya te llevan la cuenta' : 'Un mesero viene en camino');
-        // Pasado un minuto se puede volver a llamar
-        setTimeout(() => this.llamadosEnviados.update((l) => l.filter((t) => t !== tipo)), 60_000);
       },
-      error: () => this.mostrarAviso('No se pudo enviar el aviso. Revisa tu conexión e intenta de nuevo.'),
+      error: () => {
+        this.llamadosEnVuelo.delete(tipo);
+        this.llamadosEnviados.update((l) => l.filter((t) => t !== tipo));
+        this.mostrarAviso('No se pudo enviar el aviso. Revisa tu conexión e intenta de nuevo.');
+      },
     });
+  }
+
+  /** Aplica lo que dice el servidor, salvo los llamados que salieron después de pedir esta cuenta. */
+  private sincronizarLlamados(delServidor: TipoLlamado[], pedidaEn: number): void {
+    const recientes = [...this.llamadosEnVuelo];
+    for (const [tipo, en] of this.llamadosConfirmadosEn) {
+      if (en >= pedidaEn) recientes.push(tipo);
+      else this.llamadosConfirmadosEn.delete(tipo);
+    }
+    this.llamadosEnviados.set([...new Set([...delServidor, ...recientes])]);
   }
 
   private recargarCarta(): void {

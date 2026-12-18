@@ -126,9 +126,57 @@ class PersonalTests(BaseTest):
         self.client.post(f"/api/staff/mesas/{self.mesa.id}/cerrar/")
         self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").data["pedidos"], [])
 
+    def test_llamado_pendiente_aparece_en_la_cuenta_hasta_que_se_atiende(self):
+        llamado_id = self.client.post(f"{self.url_mesa}/llamar/", {"tipo": "cuenta"}, format="json").data["id"]
+        self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").data["llamados_pendientes"], ["cuenta"])
+
+        res = self.client.post(f"/api/staff/llamados/{llamado_id}/atender/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").data["llamados_pendientes"], [])
+
     def test_login_devuelve_token(self):
         self.client.force_authenticate(None)
         self.admin.set_password("clave")
         self.admin.save()
         res = self.client.post("/api/auth/login/", {"username": "admin", "password": "clave"})
         self.assertIn("token", res.data)
+
+
+class ComandosDemoTests(BaseTest):
+    def test_cargar_demo_crea_personal_sin_superusuario(self):
+        from io import StringIO
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        superusuarios = get_user_model().objects.filter(is_superuser=True).count()
+        with patch.dict("os.environ", {"DEMO_PASSWORD": "clave-del-demo"}):
+            call_command("cargar_demo", stdout=StringIO())
+        demo = get_user_model().objects.get(username="demo")
+        self.assertTrue(demo.is_staff)
+        self.assertFalse(demo.is_superuser)
+        self.assertTrue(demo.check_password("clave-del-demo"))
+        # No crea ningún superusuario: ese lo crea cada quien con createsuperuser
+        self.assertEqual(get_user_model().objects.filter(is_superuser=True).count(), superusuarios)
+
+    def test_reiniciar_demo_borra_pedidos_y_llamados(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        self.pedir([{"plato": self.plato.id, "cantidad": 1}])
+        self.client.post(f"{self.url_mesa}/llamar/", {"tipo": "cuenta"}, format="json")
+        call_command("reiniciar_demo", stdout=StringIO())
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertEqual(Llamado.objects.count(), 0)
+        self.assertTrue(Mesa.objects.filter(pk=self.mesa.pk).exists())  # la mesa y su QR se quedan
+
+
+class QRTests(BaseTest):
+    def test_qr_usa_la_direccion_del_servidor_si_no_hay_frontend_url(self):
+        from unittest.mock import patch
+
+        with self.settings(FRONTEND_URL="", ALLOWED_HOSTS=["*"]), patch("restaurante.views.qrcode.make") as make:
+            make.return_value.to_string.return_value = b"<svg/>"
+            self.client.get(f"{self.url_mesa}/qr.svg", HTTP_HOST="192.168.1.20:8000")
+        self.assertEqual(make.call_args.args[0], f"http://192.168.1.20:8000/mesa/{self.mesa.token}")

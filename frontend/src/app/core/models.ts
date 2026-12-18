@@ -68,6 +68,8 @@ export interface Pedido {
 export interface CuentaMesa {
   pedidos: Pedido[];
   total: string;
+  // Llamados de la mesa que el personal todavía no ha atendido
+  llamados_pendientes: TipoLlamado[];
 }
 
 export type TipoLlamado = 'mesero' | 'cuenta';

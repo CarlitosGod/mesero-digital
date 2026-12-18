@@ -68,23 +68,45 @@
                 </p>
               </div>
               @if (carrito.cantidadDe(plato.id) === 0) {
-                <button class="btn-agregar" (click)="carrito.agregar(plato)">Agregar</button>
+                <button class="btn-agregar" (click)="agregar(plato, $event)">Agregar</button>
               } @else {
                 <div class="contador" role="group" [attr.aria-label]="'Cantidad de ' + plato.nombre">
                   <button (click)="carrito.quitar(plato.id)" [attr.aria-label]="'Quitar un ' + plato.nombre">−</button>
                   <span aria-live="polite">{{ carrito.cantidadDe(plato.id) }}</span>
-                  <button (click)="carrito.agregar(plato)" [attr.aria-label]="'Agregar otro ' + plato.nombre">+</button>
+                  <button (click)="agregar(plato, $event)" [attr.aria-label]="'Agregar otro ' + plato.nombre">+</button>
                 </div>
               }
             </article>
           }
         </section>
       } @empty {
-        <p class="suave cargando">Cargando la carta…</p>
+        <!-- Siluetas mientras llega la carta: misma altura que los platos para que nada salte -->
+        <div class="esqueleto" aria-busy="true">
+          <p class="sr-only" role="status">Cargando la carta…</p>
+          @for (bloque of esqueleto; track $index) {
+            <section class="categoria" aria-hidden="true">
+              <h2><span class="hueso hueso-titulo"></span></h2>
+              @for (fila of bloque; track $index) {
+                <div class="plato">
+                  <div class="plato-info">
+                    <h3><span class="hueso hueso-nombre"></span></h3>
+                    <p class="plato-desc"><span class="hueso hueso-desc"></span></p>
+                    <p class="plato-meta"><span class="hueso hueso-precio"></span></p>
+                  </div>
+                  <span class="hueso hueso-boton"></span>
+                </div>
+              }
+            </section>
+          }
+        </div>
       }
     } @else {
       @for (pedido of cuenta().pedidos; track pedido.id) {
-        <article class="comanda" [class.pedido-cancelado]="pedido.estado === 'cancelado'">
+        <article
+          class="comanda"
+          [class.pedido-cancelado]="pedido.estado === 'cancelado'"
+          [animate.enter]="pedido.id === ultimoEnviado() ? 'imprimir' : ''"
+        >
           <div class="comanda-cab">
             <h2>Pedido #{{ pedido.id }}</h2>
             @if (pedido.estado === 'cancelado') {
@@ -148,7 +170,7 @@
   </main>
 
   @if (carrito.cantidadTotal() > 0 && !carritoAbierto()) {
-    <button class="btn-carrito" (click)="carritoAbierto.set(true)">
+    <button #barraCarrito class="btn-carrito" (click)="carritoAbierto.set(true)">
       <span>Revisar pedido</span>
       <span>
         {{ carrito.cantidadTotal() }} {{ carrito.cantidadTotal() === 1 ? 'plato' : 'platos' }} ·
@@ -158,8 +180,8 @@
   }
 
   @if (carritoAbierto()) {
-    <div class="fondo" (click)="carritoAbierto.set(false)"></div>
-    <aside class="panel comanda" role="dialog" aria-modal="true" aria-labelledby="titulo-carrito">
+    <div class="fondo" animate.enter="fundido-entrada" animate.leave="fundido-salida" (click)="carritoAbierto.set(false)"></div>
+    <aside class="panel comanda" animate.leave="panel-salida" role="dialog" aria-modal="true" aria-labelledby="titulo-carrito">
       <h2 id="titulo-carrito">Tu pedido para la mesa {{ mesa()?.numero }}</h2>
       @for (item of carrito.items(); track item.plato.id) {
         <div class="item-carrito">

@@ -1,6 +1,9 @@
 <app-staff-nav />
 
 <div class="barra-cocina">
+  <button class="btn-texto" [attr.aria-pressed]="sonido()" (click)="alternarSonido()">
+    {{ sonido() ? 'Sonido encendido' : 'Sonido apagado' }}
+  </button>
   <button class="btn-claro" (click)="abrirCarta()">
     Disponibilidad de platos
     @if (agotados() > 0) {
@@ -9,7 +12,7 @@
   </button>
 </div>
 
-<main class="tablero">
+<main #tablero class="tablero">
   @for (col of columnas; track col.estado) {
     <section class="columna" [attr.aria-labelledby]="'col-' + col.estado">
       <h2 [id]="'col-' + col.estado">
@@ -18,7 +21,12 @@
       </h2>
 
       @for (pedido of porEstado()[col.estado] ?? []; track pedido.id) {
-        <article class="comanda" [class.demorado]="demorado(pedido)">
+        <article
+          class="comanda"
+          [class.demorado]="demorado(pedido)"
+          [class.recien-llegada]="recienLlegados().has(pedido.id)"
+          [style.--vt-nombre]="'comanda-' + pedido.id"
+        >
           <div class="comanda-cab">
             <strong class="comanda-mesa">Mesa {{ pedido.mesa_numero }}</strong>
             <span class="comanda-num">#{{ pedido.id }}</span>

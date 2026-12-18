@@ -1,3 +1,4 @@
+import os
 from decimal import Decimal
 
 from django.conf import settings
@@ -32,7 +33,7 @@ CARTA = {
 
 
 class Command(BaseCommand):
-    help = "Crea mesas, carta y un usuario admin de prueba (admin / admin123)."
+    help = "Crea mesas, carta y el usuario de personal 'demo' (clave en la variable DEMO_PASSWORD)."
 
     def handle(self, *args, **options):
         for numero in range(1, 9):
@@ -51,11 +52,22 @@ class Command(BaseCommand):
                     },
                 )
 
+        # Usuario para entrar a cocina y salón. Es personal (is_staff) pero no superusuario:
+        # no puede tocar nada en el admin de Django. El superusuario real se crea con createsuperuser.
+        clave = os.environ.get("DEMO_PASSWORD")
+        if not clave:
+            clave = "demo1234"
+            self.stdout.write(self.style.WARNING(
+                "DEMO_PASSWORD no está definida: el usuario demo queda con la clave 'demo1234'."
+            ))
         User = get_user_model()
-        if not User.objects.filter(username="admin").exists():
-            User.objects.create_superuser("admin", "admin@example.com", "admin123")
-            self.stdout.write("Usuario creado: admin / admin123")
+        demo, creado = User.objects.get_or_create(username="demo")
+        demo.is_staff = True
+        demo.is_superuser = False
+        demo.set_password(clave)
+        demo.save()
+        self.stdout.write(f"Usuario de personal {'creado' if creado else 'actualizado'}: demo")
 
         self.stdout.write(self.style.SUCCESS("Datos de demo listos. Tokens de las mesas:"))
         for mesa in Mesa.objects.all():
-            self.stdout.write(f"  Mesa {mesa.numero}: {settings.FRONTEND_URL}/mesa/{mesa.token}")
+            self.stdout.write(f"  Mesa {mesa.numero}: {settings.FRONTEND_URL or 'http://<IP-del-servidor>:8000'}/mesa/{mesa.token}")

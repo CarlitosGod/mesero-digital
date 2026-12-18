@@ -1,4 +1,7 @@
-Django==5.2.20
 django-cors-headers==4.9.0
+Django==5.2.20
 djangorestframework==3.18.3
+python-dotenv==1.2.4
 qrcode==8.3.1
+waitress==3.0.2
+whitenoise==6.12.0

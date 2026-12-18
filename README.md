@@ -8,6 +8,68 @@ Backend en Django + Django REST Framework, frontend en Angular 22.
 ![Tablero de cocina](docs/cocina.png)
 ![Salón y caja](docs/salon.png)
 
+## Demo en vivo
+
+**https://cjurbano2001.pythonanywhere.com**
+
+- Vista del cliente: entra a Salón, abre el QR de cualquier mesa y pide desde ahí (o escanéalo con el celular).
+- Cocina y salón: entra con el usuario **`demo`** y la clave **`demo1234`**. Es personal del restaurante, no administrador.
+- Es un demo compartido: lo que pidas lo ven los demás visitantes. Se limpia de vez en cuando con `python manage.py reiniciar_demo`.
+
+Corre en el plan gratis de [PythonAnywhere](https://www.pythonanywhere.com/): Django entrega la API y el frontend de Angular ya compilado desde la misma dirección.
+
+### Cómo actualizar el despliegue
+
+Node no existe en PythonAnywhere, así que Angular se compila en el PC y se sube con `scripts/desplegar_pythonanywhere.py`. El script usa la API de PythonAnywhere y lee tres variables de entorno: `PA_USERNAME`, `PA_HOST` (`www.pythonanywhere.com`) y `PA_API_TOKEN` (Account > API Token).
+
+Si cambió el backend, primero en una consola Bash de PythonAnywhere:
+
+```bash
+cd ~/mesero-digital && git pull
+cd backend && source venv/bin/activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py collectstatic --noinput
+```
+
+Después, en el PC, desde la raíz del repositorio:
+
+```bash
+python scripts/desplegar_pythonanywhere.py                 # compila, sube, revisa la configuración y recarga
+python scripts/desplegar_pythonanywhere.py --solo-frontend # si solo cambió Angular
+```
+
+Lo que hace el script:
+
+1. Compila Angular con `npm run build`.
+2. Sube `frontend/dist/frontend/browser` y borra en el servidor los bundles viejos.
+3. Sin `--solo-frontend`: crea la web app si no existe (Python 3.13, configuración manual) y le pone el virtualenv, la carpeta del código, el mapeo `/static/`, HTTPS forzado y el archivo WSGI.
+4. Recarga la web app.
+
+La primera vez, antes del script, hay que preparar el servidor desde una consola Bash de PythonAnywhere:
+
+```bash
+git clone https://github.com/CarlitosGod/mesero-digital.git ~/mesero-digital
+cd ~/mesero-digital/backend
+python3.13 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+DOMINIO="$(whoami | tr '[:upper:]' '[:lower:]').pythonanywhere.com"
+cat > .env <<FIN
+DJANGO_SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(50))")
+DJANGO_DEBUG=0
+DJANGO_ALLOWED_HOSTS=$DOMINIO
+DJANGO_CSRF_TRUSTED_ORIGINS=https://$DOMINIO
+DJANGO_HTTPS=1
+DEMO_PASSWORD=demo1234
+FIN
+chmod 600 .env
+python manage.py migrate
+python manage.py collectstatic --noinput
+python manage.py createsuperuser
+python manage.py cargar_demo
+```
+
 ## Cómo funciona
 
 1. El cliente escanea el QR de la mesa y entra a `/mesa/<token>`. No necesita cuenta ni instalar nada.
@@ -29,7 +91,12 @@ backend/                 Django
     serializers.py
     views.py             endpoints del cliente y del personal
     tests.py
-    management/commands/cargar_demo.py
+    management/commands/
+      cargar_demo.py     mesas, carta y usuario demo
+      reiniciar_demo.py  borra pedidos y llamados para limpiar el demo
+
+scripts/
+  desplegar_pythonanywhere.py   compila Angular y despliega en PythonAnywhere
 
 frontend/                Angular
   src/app/
@@ -55,7 +122,7 @@ venv\Scripts\activate          # en Windows
 # source venv/bin/activate     # en Linux o Mac
 pip install -r requirements.txt
 python manage.py migrate
-python manage.py cargar_demo   # crea 8 mesas, la carta y el usuario admin / admin123
+python manage.py cargar_demo   # crea 8 mesas, la carta y el usuario de personal demo / demo1234
 python manage.py runserver
 ```
 
@@ -71,7 +138,7 @@ npm install
 npm start
 ```
 
-Abre http://localhost:4200, entra con `admin` / `admin123` y desde Salón puedes ver el QR de cada mesa y abrir la vista del cliente.
+Abre http://localhost:4200, entra con `demo` / `demo1234` y desde Salón puedes ver el QR de cada mesa y abrir la vista del cliente.
 
 ### Pruebas del backend
 
@@ -79,6 +146,32 @@ Abre http://localhost:4200, entra con `admin` / `admin123` y desde Salón puedes
 cd backend
 python manage.py test
 ```
+
+## Desplegar en la red local (un PC con Windows como servidor)
+
+Así los celulares de los clientes, la pantalla de la cocina y el equipo de caja entran por la IP del PC, sin internet.
+
+Lo que hace `backend/iniciar_servidor.bat`:
+
+1. Compila el frontend de Angular (`npm run build`).
+2. Aplica las migraciones y junta los archivos estáticos del admin.
+3. Arranca Django con [Waitress](https://docs.pylonsproject.org/projects/waitress/) en el puerto 8000, escuchando en toda la red.
+
+Django entrega el frontend compilado y la API por el mismo puerto (con [WhiteNoise](https://whitenoise.readthedocs.io/)), así que basta una sola dirección, por ejemplo `http://192.168.1.20:8000`.
+
+Pasos la primera vez, en el PC que va a hacer de servidor:
+
+1. Instala las dependencias del backend y del frontend como en "Correrlo en local".
+2. Abre el puerto 8000 en el firewall de Windows. En PowerShell como administrador:
+
+   ```powershell
+   netsh advfirewall firewall add rule name="Mesero Digital" dir=in action=allow protocol=TCP localport=8000 profile=private
+   ```
+
+   La red Wi-Fi o cableada tiene que estar como red privada (Configuración > Red e Internet > propiedades de la red).
+3. Doble clic en `backend/iniciar_servidor.bat`. La ventana muestra la dirección que deben abrir los demás equipos.
+
+Los QR de las mesas toman la dirección con la que abriste la página de Salón. Ábrela por la IP (no por `localhost`) antes de imprimirlos. Conviene reservar la IP del PC en el router para que no cambie y los QR sigan sirviendo.
 
 ## API
 
@@ -122,7 +215,14 @@ Si estás leyendo el código para aprender, estos son los puntos donde se ve cad
 | `DJANGO_SECRET_KEY` | una clave de desarrollo; cámbiala en producción |
 | `DJANGO_DEBUG` | `1` |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | vacío; en internet, la dirección con https (para el admin) |
+| `DJANGO_HTTPS` | apagado; con `1` las cookies del admin solo viajan por https |
 | `FRONTEND_URL` | `http://localhost:4200` (se usa en el QR y en CORS) |
+| `DEMO_PASSWORD` | `demo1234`; clave del usuario `demo` que crea `cargar_demo` |
+
+También se pueden poner en `backend/.env` (una por línea, `NOMBRE=valor`). Ese archivo no se sube a GitHub, y las variables que ya estén definidas en el sistema tienen prioridad.
+
+Para entrar al admin de Django (`/admin`) y editar la carta y las mesas, crea tu propio superusuario con `python manage.py createsuperuser`.
 
 ## Ideas para seguir
 

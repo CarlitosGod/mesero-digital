@@ -28,6 +28,10 @@
 
 * { box-sizing: border-box; }
 
+// Sin zoom por doble tap en celulares y tablets (el pellizco para ampliar sigue funcionando).
+// También quita el retraso de ~300 ms en los toques.
+html, body, * { touch-action: manipulation; }
+
 html { scroll-padding-top: 9rem; }
 
 body {
@@ -213,6 +217,26 @@ input::placeholder, textarea::placeholder { color: var(--suave); }
 .contenido { max-width: 640px; margin: 0 auto; padding: 0 1rem 7rem; }
 .cargando { padding: 2rem 0; }
 
+// Siluetas de la carta mientras carga. Cada bloque ocupa lo mismo que el texto real
+// (alto de línea de su fuente), así la pantalla no salta cuando llegan los platos.
+.hueso {
+  display: inline-block;
+  vertical-align: middle;
+  height: .9em;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--superficie-2) 0%, var(--borde) 50%, var(--superficie-2) 100%) 0 0 / 300% 100%;
+  animation: brillo 1.6s ease-in-out infinite;
+}
+.hueso-titulo { width: 9rem; }
+.hueso-nombre { width: 11rem; max-width: 60vw; }
+.hueso-desc { width: 16rem; max-width: 70vw; }
+.hueso-precio { width: 4.5rem; }
+.hueso-boton { flex: none; width: 92px; height: 44px; border-radius: var(--radio); }
+@keyframes brillo {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
 .categoria {
   padding-top: 1.4rem;
   h2 {
@@ -263,9 +287,24 @@ input::placeholder, textarea::placeholder { color: var(--suave); }
   gap: .3rem;
   font-size: .78rem;
   color: var(--suave);
-  li { border-top: 5px solid var(--borde); padding-top: .35rem; }
-  .hecho { border-color: var(--primario-tenue); color: var(--primario-tenue); }
-  .actual { border-color: var(--primario); color: var(--texto); font-weight: 700; }
+  li { position: relative; border-top: 5px solid var(--borde); padding-top: .35rem; }
+  .hecho { color: var(--primario-tenue); }
+  .actual { color: var(--texto); font-weight: 700; }
+  // El color del paso va en una capa encima del borde gris. Como es una transición (no una
+  // animación), solo se nota cuando el pedido cambia de estado, no cuando la comanda aparece.
+  li::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -5px;
+    height: 5px;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform .35s ease-out, background-color .35s;
+  }
+  .hecho::before { transform: scaleX(1); background: var(--primario-tenue); }
+  .actual::before { transform: scaleX(1); background: var(--primario); }
 }
 .cancelado { color: var(--peligro); margin: .6rem 0; }
 
@@ -362,6 +401,41 @@ input::placeholder, textarea::placeholder { color: var(--suave); }
   animation: subir .22s ease-out;
 }
 .panel.comanda { margin-bottom: 0; border-radius: 0; }
+
+// Carrito: el fondo aparece y se va con un fundido, y el panel baja al cerrarse
+.fundido-entrada { animation: aparecer .2s ease-out; }
+.fundido-salida { animation: desaparecer .2s ease-in forwards; }
+.panel-salida { animation: hundir .22s ease-in forwards; }
+@keyframes aparecer { from { opacity: 0; } }
+@keyframes desaparecer { to { opacity: 0; } }
+@keyframes hundir { to { transform: translateY(100%); } }
+
+// Comanda recién enviada: sale como un ticket de impresora, de arriba hacia abajo.
+// El recorte deja margen a los lados y abajo para la sombra, y arriba para el borde perforado.
+.comanda.imprimir { animation: imprimir .4s cubic-bezier(.2, .7, .3, 1); }
+@keyframes imprimir {
+  from { clip-path: inset(-8px -24px 100% -24px); transform: translateY(-14px); }
+  to { clip-path: inset(-8px -24px -32px -24px); transform: translateY(0); }
+}
+
+// Punto que vuela de "Agregar" a la barra "Revisar pedido" (lo crea mesa.ts y lo borra al llegar)
+.punto-vuelo {
+  position: fixed;
+  z-index: 30;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  span {
+    position: absolute;
+    left: -7px;
+    top: -7px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--primario);
+    box-shadow: 0 0 0 3px rgba(255, 165, 0, .3);
+  }
+}
 .item-carrito { display: grid; gap: .4rem; padding-bottom: .7rem; border-bottom: 1px dashed var(--borde); }
 .linea { display: flex; justify-content: space-between; gap: 1rem; }
 
@@ -442,6 +516,8 @@ input::placeholder, textarea::placeholder { color: var(--suave); }
 .comanda-tiempo { font-size: .9rem; color: var(--suave); margin-top: .1rem; }
 .comanda.demorado {
   box-shadow: inset 0 -5px 0 var(--peligro), 0 6px 14px -8px rgba(0, 0, 0, .5);
+  // El borde rojo late despacio para que se note sin distraer
+  animation: latido-demora 2s ease-in-out infinite;
   .comanda-tiempo { color: var(--peligro); font-weight: 700; }
 }
 .comanda-items {
@@ -492,7 +568,23 @@ fieldset.confirmar { border: 0; padding: 0; margin-inline: 0; }
 }
 
 // Disponibilidad de platos (cuando faltan ingredientes)
-.barra-cocina { display: flex; justify-content: flex-end; padding: .8rem 1.2rem 0; }
+.barra-cocina { display: flex; justify-content: flex-end; align-items: center; gap: .6rem; padding: .8rem 1.2rem 0; }
+
+// Comanda que acaba de llegar: un destello naranja que se apaga en un segundo
+.comanda.recien-llegada { animation: destello 1s ease-out; }
+@keyframes destello {
+  from { box-shadow: 0 0 0 3px var(--primario), 0 0 26px 6px rgba(255, 165, 0, .55); }
+}
+@keyframes latido-demora {
+  0%, 100% { box-shadow: inset 0 -5px 0 var(--peligro), 0 6px 14px -8px rgba(0, 0, 0, .5); }
+  50% { box-shadow: inset 0 -5px 0 rgba(255, 122, 92, .35), 0 6px 14px -8px rgba(0, 0, 0, .5); }
+}
+
+// Al avanzar un pedido, cocina.ts pone la clase "moviendo" en el tablero mientras dura la
+// View Transition: cada comanda recibe su nombre (comanda-<id>) y el navegador la desliza
+// de una columna a otra. Fuera de ese momento no llevan nombre y el router hace su fundido normal.
+.tablero.moviendo .comanda { view-transition-name: var(--vt-nombre); }
+::view-transition-group(*) { animation-duration: .3s; animation-timing-function: cubic-bezier(.2, .7, .3, 1); }
 .panel-carta { max-width: 520px; border-radius: 16px 16px 0 0; }
 .carta-categoria { color: var(--suave); margin-top: .6rem; }
 .plato-cocina {
@@ -628,6 +720,11 @@ fieldset.confirmar { border: 0; padding: 0; margin-inline: 0; }
   0%, 100% { box-shadow: 0 0 0 0 rgba(255, 165, 0, 0); }
   50% { box-shadow: 0 0 0 6px rgba(255, 165, 0, .45); }
 }
+// Fundido corto entre pantallas (withViewTransitions en app.config.ts)
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: .2s; }
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

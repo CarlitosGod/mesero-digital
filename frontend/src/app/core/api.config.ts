@@ -1,2 +1,3 @@
-// Dirección del backend Django. Cámbiala si lo corres en otro puerto o servidor.
-export const API_URL = 'http://localhost:8000/api';
+// Ruta de la API. Es relativa: en el servidor Django entrega el frontend y la API por la misma
+// dirección, y en desarrollo `npm start` la redirige a Django con proxy.conf.json.
+export const API_URL = '/api';

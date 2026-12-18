@@ -1,10 +1,11 @@
-import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, DestroyRef, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { switchMap, tap, timer } from 'rxjs';
 
 import { EstadoPedido, MotivoCancelacion, Pedido, PlatoCocina } from '../../core/models';
 import { StaffNav } from '../../core/staff-nav';
 import { StaffService } from '../../core/staff.service';
+import { conTransicion } from '../../core/movimiento';
 
 interface Columna {
   estado: EstadoPedido;
@@ -24,6 +25,9 @@ const MOTIVOS: { valor: MotivoCancelacion; texto: string }[] = [
 // A partir de estos minutos la comanda se marca como demorada
 const MINUTOS_ALERTA = 15;
 
+// Preferencia del sonido de comanda nueva, guardada en este navegador
+const CLAVE_SONIDO = 'cocina-sonido';
+
 /** Tablero de la cocina: los pedidos pasan de columna en columna. */
 @Component({
   selector: 'app-cocina',
@@ -33,6 +37,8 @@ const MINUTOS_ALERTA = 15;
 export class Cocina implements OnInit {
   private api = inject(StaffService);
   private destroyRef = inject(DestroyRef);
+  private cdr = inject(ChangeDetectorRef);
+  private readonly tablero = viewChild.required<ElementRef<HTMLElement>>('tablero');
 
   readonly pedidos = signal<Pedido[]>([]);
   readonly ahora = signal(Date.now());
@@ -40,6 +46,13 @@ export class Cocina implements OnInit {
   readonly confirmando = signal<number | null>(null);
   readonly motivos = MOTIVOS;
   readonly motivoElegido = signal<MotivoCancelacion | null>(null);
+
+  // ---- Aviso de comanda nueva ----
+  // Pedidos que llegaron en la última consulta: se iluminan un momento
+  readonly recienLlegados = signal<ReadonlySet<number>>(new Set());
+  private idsConocidos: Set<number> | null = null; // null hasta la primera carga
+  readonly sonido = signal(localStorage.getItem(CLAVE_SONIDO) === '1');
+  private audio: AudioContext | null = null;
 
   readonly columnas: Columna[] = [
     { estado: 'recibido', titulo: 'Nuevos', boton: 'Empezar a preparar' },
@@ -75,9 +88,57 @@ export class Cocina implements OnInit {
         switchMap(() => this.api.pedidosActivos()),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((pedidos) => this.pedidos.set(pedidos));
+      .subscribe((pedidos) => {
+        this.marcarRecienLlegados(pedidos);
+        this.pedidos.set(pedidos);
+      });
 
     this.cargarPlatos();
+  }
+
+  alternarSonido(): void {
+    const activo = !this.sonido();
+    this.sonido.set(activo);
+    localStorage.setItem(CLAVE_SONIDO, activo ? '1' : '0');
+    // El clic sirve de permiso para el audio; se suena una vez para que se sepa cómo es
+    if (activo) this.ding();
+  }
+
+  /** Compara con la consulta anterior. En la primera carga no se avisa nada. */
+  private marcarRecienLlegados(pedidos: Pedido[]): void {
+    const ids = new Set(pedidos.map((p) => p.id));
+    const conocidos = this.idsConocidos;
+    this.idsConocidos = ids;
+    if (!conocidos) return;
+
+    const nuevos = pedidos.filter((p) => !conocidos.has(p.id)).map((p) => p.id);
+    if (nuevos.length === 0) return;
+    this.recienLlegados.update((s) => new Set([...s, ...nuevos]));
+    setTimeout(() => this.recienLlegados.update((s) => new Set([...s].filter((id) => !nuevos.includes(id)))), 1200);
+    if (this.sonido()) this.ding();
+  }
+
+  /** "Ding" corto armado con Web Audio: un tono que se apaga solo, sin archivos de sonido. */
+  private ding(): void {
+    try {
+      this.audio ??= new AudioContext();
+      const ctx = this.audio;
+      if (ctx.state === 'suspended') void ctx.resume();
+      const t = ctx.currentTime;
+      const tono = ctx.createOscillator();
+      const volumen = ctx.createGain();
+      tono.type = 'sine';
+      tono.frequency.setValueAtTime(1320, t);
+      tono.frequency.exponentialRampToValueAtTime(880, t + 0.25);
+      volumen.gain.setValueAtTime(0.0001, t);
+      volumen.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
+      volumen.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+      tono.connect(volumen).connect(ctx.destination);
+      tono.start(t);
+      tono.stop(t + 0.65);
+    } catch {
+      // Sin Web Audio la cocina sigue funcionando, solo que en silencio
+    }
   }
 
   abrirCarta(): void {
@@ -126,10 +187,21 @@ export class Cocina implements OnInit {
 
   private reemplazar(actualizado: Pedido): void {
     const terminado = actualizado.estado === 'entregado' || actualizado.estado === 'cancelado';
-    this.pedidos.update((lista) =>
-      terminado
-        ? lista.filter((p) => p.id !== actualizado.id)
-        : lista.map((p) => (p.id === actualizado.id ? actualizado : p)),
+    // Con View Transitions la comanda se desliza de una columna a la otra. La clase "moviendo"
+    // da un view-transition-name a cada comanda solo durante este cambio, para no chocar con
+    // el fundido entre páginas del router.
+    const tablero = this.tablero().nativeElement;
+    conTransicion(
+      () => {
+        this.pedidos.update((lista) =>
+          terminado
+            ? lista.filter((p) => p.id !== actualizado.id)
+            : lista.map((p) => (p.id === actualizado.id ? actualizado : p)),
+        );
+        this.cdr.detectChanges(); // el navegador toma la foto nueva apenas vuelve esta función
+      },
+      () => tablero.classList.add('moviendo'),
+      () => tablero.classList.remove('moviendo'),
     );
   }
 }

@@ -67,7 +67,9 @@ def mesa_pedidos(request, token):
     pedidos = _pedidos_con_items().filter(mesa=mesa, pagado=False)
     data = PedidoSerializer(pedidos, many=True).data
     total = sum(p.total for p in pedidos if p.estado != Pedido.Estado.CANCELADO)
-    return Response({"pedidos": data, "total": f"{total:.2f}"})
+    # Llamados que el personal aún no atiende: el cliente los usa para saber si su aviso sigue en pie.
+    llamados = sorted(set(mesa.llamados.filter(atendido=False).values_list("tipo", flat=True)))
+    return Response({"pedidos": data, "total": f"{total:.2f}", "llamados_pendientes": llamados})
 
 
 @api_view(["POST"])
@@ -89,7 +91,8 @@ def mesa_llamar(request, token):
 def mesa_qr(request, token):
     """Imagen SVG del QR que lleva a la página de la mesa en el frontend."""
     mesa = _mesa_activa(token)
-    url = f"{settings.FRONTEND_URL}/mesa/{mesa.token}"
+    base = settings.FRONTEND_URL or request.build_absolute_uri("/").rstrip("/")
+    url = f"{base}/mesa/{mesa.token}"
     img = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=12)
     return HttpResponse(img.to_string(), content_type="image/svg+xml")
 
