@@ -32,13 +32,15 @@ export interface Mesa {
 
 export type EstadoPedido = 'recibido' | 'en_preparacion' | 'listo' | 'entregado' | 'cancelado';
 
-// Deben coincidir con Pedido.MotivoCancelacion en el backend (models.py)
+// Motivos que elige la cocina. Deben coincidir con Pedido.MotivoCancelacion en el backend (models.py)
 export type MotivoCancelacion =
   | 'sin_ingredientes'
   | 'cocina_saturada'
   | 'duplicado'
   | 'solicitud_cliente'
   | 'otro';
+
+export type CanceladoPor = 'cliente' | 'cocina';
 
 export interface ItemPedido {
   id: number;
@@ -56,8 +58,10 @@ export interface Pedido {
   estado: EstadoPedido;
   estado_display: string;
   nota: string;
-  motivo_cancelacion: MotivoCancelacion | '';
+  // Código de MotivoCancelacion si canceló la cocina; el texto que escribió si canceló el cliente
+  motivo_cancelacion: string;
   motivo_cancelacion_display: string; // el texto que lee el cliente
+  cancelado_por: CanceladoPor | '';
   pagado: boolean;
   creado: string;
   actualizado: string;

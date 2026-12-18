@@ -30,6 +30,10 @@ export class ClienteService {
     return this.http.post<Pedido>(`${API_URL}/mesas/${token}/pedidos/`, body);
   }
 
+  cancelarPedido(token: string, id: number, motivo: string): Observable<Pedido> {
+    return this.http.post<Pedido>(`${API_URL}/mesas/${token}/pedidos/${id}/cancelar/`, { motivo });
+  }
+
   llamar(token: string, tipo: TipoLlamado): Observable<Llamado> {
     return this.http.post<Llamado>(`${API_URL}/mesas/${token}/llamar/`, { tipo });
   }

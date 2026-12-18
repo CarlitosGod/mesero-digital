@@ -181,12 +181,14 @@ Los QR de las mesas toman la dirección con la que abriste la página de Salón.
 | GET | `/api/mesas/<token>/` | cliente | datos de la mesa |
 | GET | `/api/mesas/<token>/pedidos/` | cliente | cuenta abierta de la mesa |
 | POST | `/api/mesas/<token>/pedidos/` | cliente | crear pedido |
+| POST | `/api/mesas/<token>/pedidos/<id>/cancelar/` | cliente | cancelar su pedido mientras siga en Recibido (`{"motivo": "..."}`) |
 | POST | `/api/mesas/<token>/llamar/` | cliente | llamar mesero o pedir cuenta (`{"tipo": "mesero" \| "cuenta"}`) |
 | GET | `/api/mesas/<token>/qr.svg` | cualquiera | imagen QR de la mesa |
 | POST | `/api/auth/login/` | personal | devuelve el token |
 | GET | `/api/staff/pedidos/?activos=1` | personal | pedidos que la cocina debe mover |
+| GET | `/api/staff/pedidos/?cancelados_cliente=1` | personal | pedidos que cancelaron los clientes en los últimos 10 minutos |
 | POST | `/api/staff/pedidos/<id>/avanzar/` | personal | pasa el pedido al siguiente estado |
-| POST | `/api/staff/pedidos/<id>/cancelar/` | personal | cancela el pedido |
+| POST | `/api/staff/pedidos/<id>/cancelar/` | personal | cancela el pedido (no si ya está listo para servir) |
 | GET | `/api/staff/llamados/` | personal | llamados sin atender |
 | POST | `/api/staff/llamados/<id>/atender/` | personal | marca el llamado como atendido |
 | GET | `/api/staff/mesas/` | personal | resumen de cada mesa |

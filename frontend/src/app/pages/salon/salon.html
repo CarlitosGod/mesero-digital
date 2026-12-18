@@ -1,21 +1,54 @@
 <app-staff-nav />
 
+<app-avisos-personal [avisos]="avisos" />
+
 <main class="salon">
-  <section class="llamados" aria-labelledby="t-llamados">
-    <h2 id="t-llamados">Mesas que te necesitan</h2>
-    @for (llamado of llamados(); track llamado.id) {
-      <div class="llamado" [attr.data-tipo]="llamado.tipo">
-        <strong class="llamado-mesa">{{ llamado.mesa_numero }}</strong>
-        <div>
-          <p>{{ llamado.tipo === 'cuenta' ? 'Pide la cuenta' : 'Llama al mesero' }}</p>
-          <p class="suave">Desde las {{ llamado.creado | date: 'shortTime' }}</p>
+  <div class="barra-salon">
+    <button class="btn-texto" [attr.aria-pressed]="avisos.sonido()" (click)="avisos.alternarSonido()">
+      {{ avisos.sonido() ? 'Sonido encendido' : 'Sonido apagado' }}
+    </button>
+  </div>
+
+  <div class="salon-arriba">
+    <section class="llamados" aria-labelledby="t-llamados">
+      <h2 id="t-llamados">Mesas que te necesitan</h2>
+      @for (llamado of llamados(); track llamado.id) {
+        <div class="llamado" [attr.data-tipo]="llamado.tipo">
+          <strong class="llamado-mesa">{{ llamado.mesa_numero }}</strong>
+          <div>
+            <p>{{ llamado.tipo === 'cuenta' ? 'Pide la cuenta' : 'Llama al mesero' }}</p>
+            <p class="suave">Desde las {{ llamado.creado | date: 'shortTime' }}</p>
+          </div>
+          <button class="btn" (click)="atender(llamado)">Ya fui</button>
         </div>
-        <button class="btn" (click)="atender(llamado)">Ya fui</button>
-      </div>
-    } @empty {
-      <p class="suave">Nadie está llamando ahora.</p>
-    }
-  </section>
+      } @empty {
+        <p class="suave">Nadie está llamando ahora.</p>
+      }
+    </section>
+
+    <section class="para-servir" aria-labelledby="t-listos">
+      <h2 id="t-listos">Para servir</h2>
+      @for (pedido of listos(); track pedido.id) {
+        <div class="listo">
+          <strong class="llamado-mesa">{{ pedido.mesa_numero }}</strong>
+          <div>
+            <p>Pedido #{{ pedido.id }}</p>
+            <ul class="listo-platos">
+              @for (linea of platos(pedido); track $index) {
+                <li>{{ linea }}</li>
+              }
+            </ul>
+            @if (errorListo()?.id === pedido.id) {
+              <p class="error" role="alert">{{ errorListo()?.texto }}</p>
+            }
+          </div>
+          <button class="btn-exito" [disabled]="entregando() === pedido.id" (click)="entregar(pedido)">Entregado</button>
+        </div>
+      } @empty {
+        <p class="suave">No hay pedidos listos por llevar.</p>
+      }
+    </section>
+  </div>
 
   <section aria-labelledby="t-mesas">
     <h2 id="t-mesas">Salón</h2>

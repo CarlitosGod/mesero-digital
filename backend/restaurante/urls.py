@@ -15,6 +15,11 @@ urlpatterns = [
     path("menu/", views.menu, name="menu"),
     path("mesas/<uuid:token>/", views.mesa_detalle, name="mesa-detalle"),
     path("mesas/<uuid:token>/pedidos/", views.mesa_pedidos, name="mesa-pedidos"),
+    path(
+        "mesas/<uuid:token>/pedidos/<int:pedido_id>/cancelar/",
+        views.mesa_cancelar_pedido,
+        name="mesa-cancelar-pedido",
+    ),
     path("mesas/<uuid:token>/llamar/", views.mesa_llamar, name="mesa-llamar"),
     path("mesas/<uuid:token>/qr.svg", views.mesa_qr, name="mesa-qr"),
     # Personal

@@ -333,6 +333,21 @@ input::placeholder, textarea::placeholder { color: var(--suave); }
   }
   .motivo-cancelacion { font-size: 1.15rem; font-weight: 700; line-height: 1.35; }
 }
+// El cliente cancela un pedido que la cocina no ha empezado: botón discreto y, al tocarlo,
+// el campo del motivo dentro de la misma comanda
+.btn-cancelar-pedido { color: var(--peligro); padding-inline: 0; margin-bottom: .4rem; }
+.btn-cancelar-pedido:hover { color: var(--peligro); filter: brightness(1.15); }
+.cancelar-pedido {
+  display: grid;
+  gap: .45rem;
+  margin: .2rem 0 .7rem;
+  padding: .7rem;
+  border: 1.5px solid var(--peligro);
+  border-radius: 8px;
+  label { font-weight: 700; font-size: .95rem; }
+}
+.cancelar-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+
 // Mismo tamaño y fuente que el h2 "Pedido #6", pero en rojo, a su derecha
 .cancelado-titulo {
   font-family: var(--titulo);
@@ -484,6 +499,37 @@ input::placeholder, textarea::placeholder { color: var(--suave); }
   .btn-texto { color: var(--suave); }
 }
 
+// ---------- Avisos del personal (cocina y salón) ----------
+// Misma tarjeta clara que el aviso del cliente; el color del borde dice de qué se trata.
+.avisos-personal {
+  position: fixed;
+  top: 4.5rem;
+  right: 1rem;
+  z-index: 20;
+  display: grid;
+  gap: .5rem;
+  width: min(380px, calc(100% - 2rem));
+}
+.aviso-personal {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  background: var(--texto);
+  color: var(--fondo);
+  padding: .75rem .6rem .75rem 1rem;
+  border-radius: var(--radio);
+  border-left: 6px solid var(--primario);
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, .5);
+  &[data-tono='listo'] { border-left-color: var(--exito); }
+  &[data-tono='cancelado'] { border-left-color: var(--peligro); }
+  > div { flex: 1; min-width: 0; }
+  ul { margin: .3rem 0 0; padding-left: 1.1rem; font-size: .92rem; }
+  .btn-texto { color: var(--fondo); min-height: 36px; padding-inline: .5rem; text-decoration: none; }
+  .btn-texto:hover { color: var(--fondo); opacity: .7; }
+}
+.aviso-texto { font-weight: 700; }
+.aviso-entrada { animation: bajar .2s ease-out; }
+
 // ---------- Cocina ----------
 .tablero {
   display: grid;
@@ -570,6 +616,18 @@ fieldset.confirmar { border: 0; padding: 0; margin-inline: 0; }
 // Disponibilidad de platos (cuando faltan ingredientes)
 .barra-cocina { display: flex; justify-content: flex-end; align-items: center; gap: .6rem; padding: .8rem 1.2rem 0; }
 
+// Llamados pendientes de las mesas. La cocina solo los ve; los atiende el salón.
+.franja-llamados { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem 1.2rem 0; }
+.chip-llamado {
+  font-size: .88rem;
+  font-weight: 700;
+  background: var(--primario);
+  color: var(--sobre-primario);
+  border-radius: 999px;
+  padding: .2rem .75rem;
+  &[data-tipo='cuenta'] { background: var(--exito); }
+}
+
 // Comanda que acaba de llegar: un destello naranja que se apaga en un segundo
 .comanda.recien-llegada { animation: destello 1s ease-out; }
 @keyframes destello {
@@ -608,8 +666,11 @@ fieldset.confirmar { border: 0; padding: 0; margin-inline: 0; }
 // ---------- Salón ----------
 .salon { max-width: 1100px; margin: 0 auto; padding: 1.4rem 1.2rem 3rem; display: grid; gap: 2rem; }
 .salon h2 { margin-bottom: .8rem; }
+.barra-salon { display: flex; justify-content: flex-end; margin-bottom: -1.4rem; }
+// Llamados y pedidos listos, uno al lado del otro (uno debajo del otro en pantallas angostas)
+.salon-arriba { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.2rem 2rem; }
 
-.llamado {
+.llamado, .listo {
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -622,6 +683,9 @@ fieldset.confirmar { border: 0; padding: 0; margin-inline: 0; }
   div { flex: 1; }
   p:first-child { font-weight: 700; }
 }
+// Pedido listo para servir: verde, como el paso final
+.listo { border-left-color: var(--exito); align-items: flex-start; .llamado-mesa { background: var(--exito); } }
+.listo-platos { list-style: none; padding: 0; margin: .15rem 0 0; font-size: .92rem; color: var(--suave); }
 .llamado-mesa {
   font-family: var(--titulo);
   font-size: 1.6rem;

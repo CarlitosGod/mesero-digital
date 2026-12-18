@@ -56,12 +56,16 @@ class Pedido(models.Model):
         CANCELADO = "cancelado", "Cancelado"
 
     class MotivoCancelacion(models.TextChoices):
-        # El texto es lo que lee el cliente en su celular, por eso va dirigido a él.
+        # Motivos que elige la cocina. El texto es lo que lee el cliente en su celular, por eso va dirigido a él.
         SIN_INGREDIENTES = "sin_ingredientes", "Se nos acabaron los ingredientes de algún plato"
         COCINA_SATURADA = "cocina_saturada", "La cocina no puede atender el pedido en este momento"
         DUPLICADO = "duplicado", "El pedido llegó repetido"
         SOLICITUD_CLIENTE = "solicitud_cliente", "Lo cancelamos porque nos lo pediste"
         OTRO = "otro", "Tuvimos un problema con el pedido"
+
+    class CanceladoPor(models.TextChoices):
+        CLIENTE = "cliente", "Cliente"
+        COCINA = "cocina", "Cocina"
 
     # Orden en que avanza un pedido. Cancelado queda por fuera.
     FLUJO = [Estado.RECIBIDO, Estado.EN_PREPARACION, Estado.LISTO, Estado.ENTREGADO]
@@ -69,7 +73,10 @@ class Pedido(models.Model):
     mesa = models.ForeignKey(Mesa, on_delete=models.PROTECT, related_name="pedidos")
     estado = models.CharField(max_length=20, choices=Estado.choices, default=Estado.RECIBIDO)
     nota = models.CharField(max_length=255, blank=True)
-    motivo_cancelacion = models.CharField(max_length=20, choices=MotivoCancelacion.choices, blank=True)
+    # Si cancela la cocina guarda uno de los códigos de MotivoCancelacion; si cancela el cliente,
+    # el texto que escribió. Por eso no lleva choices: se valida en cada endpoint.
+    motivo_cancelacion = models.CharField(max_length=255, blank=True)
+    cancelado_por = models.CharField(max_length=10, choices=CanceladoPor.choices, blank=True)
     # Pagado = la cuenta de la mesa ya se cerró. Un pedido cancelado también se "cierra" al cobrar
     # la mesa (para que no le aparezca al siguiente cliente), pero nunca suma al total.
     pagado = models.BooleanField(default=False)
@@ -85,6 +92,13 @@ class Pedido(models.Model):
     @property
     def total(self) -> Decimal:
         return sum((item.subtotal for item in self.items.all()), Decimal("0"))
+
+    @property
+    def motivo_para_cliente(self) -> str:
+        """Texto del motivo que se le muestra al cliente."""
+        if self.cancelado_por == self.CanceladoPor.CLIENTE:
+            return self.motivo_cancelacion
+        return dict(self.MotivoCancelacion.choices).get(self.motivo_cancelacion, self.motivo_cancelacion)
 
     def siguiente_estado(self):
         """Devuelve el estado que sigue en el flujo, o None si ya terminó."""

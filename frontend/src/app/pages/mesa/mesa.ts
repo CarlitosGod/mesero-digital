@@ -7,7 +7,7 @@ import { map, switchMap, timer } from 'rxjs';
 
 import { CarritoService } from '../../core/carrito.service';
 import { ClienteService } from '../../core/cliente.service';
-import { Categoria, CuentaMesa, EstadoPedido, Mesa, Plato, TipoLlamado } from '../../core/models';
+import { Categoria, CuentaMesa, EstadoPedido, Mesa, Pedido, Plato, TipoLlamado } from '../../core/models';
 import { reducirMovimiento } from '../../core/movimiento';
 
 type Vista = 'carta' | 'cuenta';
@@ -57,6 +57,12 @@ export class MesaPage implements OnInit {
   private llamadosEnVuelo = new Set<TipoLlamado>();
   private llamadosConfirmadosEn = new Map<TipoLlamado, number>();
   nota = '';
+
+  // ---- Cancelar un pedido que la cocina todavía no empezó ----
+  readonly cancelando = signal<number | null>(null); // pedido con el campo de motivo abierto
+  readonly enviandoCancelacion = signal(false);
+  readonly errorCancelacion = signal<{ id: number; texto: string } | null>(null);
+  motivoCancelacion = '';
 
   readonly pedidosEnCurso = computed(
     () => this.cuenta().pedidos.filter((p) => p.estado !== 'entregado' && p.estado !== 'cancelado').length,
@@ -169,6 +175,48 @@ export class MesaPage implements OnInit {
         fill: 'forwards',
       })
       .finished.finally(() => capaX.remove());
+  }
+
+  abrirCancelacion(pedido: Pedido): void {
+    this.motivoCancelacion = '';
+    this.errorCancelacion.set(null);
+    this.cancelando.set(pedido.id);
+  }
+
+  motivoValido(): boolean {
+    return this.motivoCancelacion.trim().length >= 3;
+  }
+
+  confirmarCancelacion(pedido: Pedido): void {
+    if (!this.motivoValido() || this.enviandoCancelacion()) return;
+    this.enviandoCancelacion.set(true);
+    this.api.cancelarPedido(this.token(), pedido.id, this.motivoCancelacion.trim()).subscribe({
+      next: (cancelado) => {
+        this.enviandoCancelacion.set(false);
+        this.cancelando.set(null);
+        this.reemplazarPedido(cancelado);
+        this.mostrarAviso(`Cancelaste el pedido #${pedido.id}`);
+      },
+      error: (err: HttpErrorResponse) => {
+        this.enviandoCancelacion.set(false);
+        this.cancelando.set(null);
+        // Si la cocina se adelantó, el servidor manda el pedido con su estado real
+        if (err.error?.pedido) this.reemplazarPedido(err.error.pedido as Pedido);
+        this.errorCancelacion.set({
+          id: pedido.id,
+          texto: err.error?.detail ?? err.error?.motivo?.[0] ?? 'No se pudo cancelar el pedido. Intenta de nuevo.',
+        });
+      },
+    });
+  }
+
+  /** Cambia un pedido de la cuenta por su versión nueva; los cancelados dejan de sumar al total. */
+  private reemplazarPedido(nuevo: Pedido): void {
+    this.cuenta.update((c) => {
+      const pedidos = c.pedidos.map((p) => (p.id === nuevo.id ? nuevo : p));
+      const total = pedidos.filter((p) => p.estado !== 'cancelado').reduce((s, p) => s + Number(p.total), 0);
+      return { ...c, pedidos, total: String(total) };
+    });
   }
 
   yaLlamado(tipo: TipoLlamado): boolean {

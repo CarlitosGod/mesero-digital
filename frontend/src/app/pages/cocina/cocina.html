@@ -1,8 +1,8 @@
 <app-staff-nav />
 
 <div class="barra-cocina">
-  <button class="btn-texto" [attr.aria-pressed]="sonido()" (click)="alternarSonido()">
-    {{ sonido() ? 'Sonido encendido' : 'Sonido apagado' }}
+  <button class="btn-texto" [attr.aria-pressed]="avisos.sonido()" (click)="avisos.alternarSonido()">
+    {{ avisos.sonido() ? 'Sonido encendido' : 'Sonido apagado' }}
   </button>
   <button class="btn-claro" (click)="abrirCarta()">
     Disponibilidad de platos
@@ -11,6 +11,17 @@
     }
   </button>
 </div>
+
+<app-avisos-personal [avisos]="avisos" />
+
+<!-- Llamados que siguen pendientes; los atiende el salón -->
+@if (llamados().length > 0) {
+  <div class="franja-llamados" aria-label="Mesas llamando">
+    @for (llamado of llamados(); track llamado.id) {
+      <span class="chip-llamado" [attr.data-tipo]="llamado.tipo">{{ textoLlamado(llamado) }}</span>
+    }
+  </div>
+}
 
 <main #tablero class="tablero">
   @for (col of columnas; track col.estado) {
@@ -81,7 +92,10 @@
           } @else {
             <div class="comanda-acciones">
               <button class="btn" (click)="avanzar(pedido)">{{ col.boton }}</button>
-              <button class="btn-texto" (click)="pedirConfirmacion(pedido)">Cancelar</button>
+              <!-- Un pedido listo para servir ya está hecho: no se cancela -->
+              @if (col.estado !== 'listo') {
+                <button class="btn-texto" (click)="pedirConfirmacion(pedido)">Cancelar</button>
+              }
             </div>
           }
         </article>

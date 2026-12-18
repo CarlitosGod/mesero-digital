@@ -55,13 +55,14 @@ class PedidoSerializer(serializers.ModelSerializer):
     mesa_numero = serializers.IntegerField(source="mesa.numero", read_only=True)
     estado_display = serializers.CharField(source="get_estado_display", read_only=True)
     total = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
-    motivo_cancelacion_display = serializers.CharField(source="get_motivo_cancelacion_display", read_only=True)
+    # Lo que lee el cliente: el texto del motivo de la cocina, o lo que escribió el cliente
+    motivo_cancelacion_display = serializers.CharField(source="motivo_para_cliente", read_only=True)
 
     class Meta:
         model = Pedido
         fields = [
             "id", "mesa_numero", "estado", "estado_display", "nota",
-            "motivo_cancelacion", "motivo_cancelacion_display",
+            "motivo_cancelacion", "motivo_cancelacion_display", "cancelado_por",
             "pagado", "creado", "actualizado", "items", "total",
         ]
 
@@ -103,6 +104,21 @@ class PedidoNuevoSerializer(serializers.Serializer):
             for item in validated_data["items"]
         ])
         return pedido
+
+
+class CancelacionClienteSerializer(serializers.Serializer):
+    """Motivo que escribe el cliente al cancelar su pedido."""
+
+    motivo = serializers.CharField(
+        min_length=3,
+        max_length=255,
+        error_messages={
+            "required": "Cuéntanos por qué cancelas el pedido.",
+            "blank": "Cuéntanos por qué cancelas el pedido.",
+            "min_length": "El motivo debe tener al menos 3 caracteres.",
+            "max_length": "El motivo puede tener máximo 255 caracteres.",
+        },
+    )
 
 
 class LlamadoSerializer(serializers.ModelSerializer):

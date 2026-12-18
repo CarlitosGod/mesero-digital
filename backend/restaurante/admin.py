@@ -37,8 +37,8 @@ class ItemPedidoInline(admin.TabularInline):
 
 @admin.register(Pedido)
 class PedidoAdmin(admin.ModelAdmin):
-    list_display = ["id", "mesa", "estado", "pagado", "creado"]
-    list_filter = ["estado", "pagado"]
+    list_display = ["id", "mesa", "estado", "cancelado_por", "motivo_cancelacion", "pagado", "creado"]
+    list_filter = ["estado", "cancelado_por", "pagado"]
     inlines = [ItemPedidoInline]
 
 

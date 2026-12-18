@@ -1,8 +1,10 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectorRef, Component, DestroyRef, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { switchMap, tap, timer } from 'rxjs';
+import { forkJoin, switchMap, tap, timer } from 'rxjs';
 
-import { EstadoPedido, MotivoCancelacion, Pedido, PlatoCocina } from '../../core/models';
+import { AvisosPersonal, AvisosPila, nuevosDesde } from '../../core/avisos';
+import { EstadoPedido, Llamado, MotivoCancelacion, Pedido, PlatoCocina } from '../../core/models';
 import { StaffNav } from '../../core/staff-nav';
 import { StaffService } from '../../core/staff.service';
 import { conTransicion } from '../../core/movimiento';
@@ -25,13 +27,11 @@ const MOTIVOS: { valor: MotivoCancelacion; texto: string }[] = [
 // A partir de estos minutos la comanda se marca como demorada
 const MINUTOS_ALERTA = 15;
 
-// Preferencia del sonido de comanda nueva, guardada en este navegador
-const CLAVE_SONIDO = 'cocina-sonido';
 
 /** Tablero de la cocina: los pedidos pasan de columna en columna. */
 @Component({
   selector: 'app-cocina',
-  imports: [StaffNav],
+  imports: [StaffNav, AvisosPila],
   templateUrl: './cocina.html',
 })
 export class Cocina implements OnInit {
@@ -51,8 +51,14 @@ export class Cocina implements OnInit {
   // Pedidos que llegaron en la última consulta: se iluminan un momento
   readonly recienLlegados = signal<ReadonlySet<number>>(new Set());
   private idsConocidos: Set<number> | null = null; // null hasta la primera carga
-  readonly sonido = signal(localStorage.getItem(CLAVE_SONIDO) === '1');
-  private audio: AudioContext | null = null;
+  // Avisos en pantalla (llamados, cancelaciones) y el sonido, con su preferencia en este navegador
+  readonly avisos = new AvisosPersonal('cocina-sonido');
+
+  // ---- Llamados de las mesas ----
+  // La cocina solo los ve; los marca como atendidos el salón.
+  readonly llamados = signal<Llamado[]>([]);
+  private llamadosConocidos: Set<number> | null = null;
+  private cancelacionesConocidas: Set<number> | null = null;
 
   readonly columnas: Columna[] = [
     { estado: 'recibido', titulo: 'Nuevos', boton: 'Empezar a preparar' },
@@ -85,60 +91,65 @@ export class Cocina implements OnInit {
     timer(0, 5_000)
       .pipe(
         tap(() => this.ahora.set(Date.now())),
-        switchMap(() => this.api.pedidosActivos()),
+        // Pedidos, llamados y cancelaciones de los clientes llegan juntos en cada consulta
+        switchMap(() =>
+          forkJoin({
+            pedidos: this.api.pedidosActivos(),
+            llamados: this.api.llamados(),
+            cancelados: this.api.canceladosPorCliente(),
+          }),
+        ),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((pedidos) => {
-        this.marcarRecienLlegados(pedidos);
+      .subscribe(({ pedidos, llamados, cancelados }) => {
+        // Un solo ding por consulta aunque lleguen varias cosas a la vez
+        const hayNovedad = [
+          this.marcarRecienLlegados(pedidos),
+          this.avisarLlamados(llamados),
+          this.avisarCancelaciones(cancelados),
+        ].some(Boolean);
+        if (hayNovedad) this.avisos.ding();
         this.pedidos.set(pedidos);
+        this.llamados.set(llamados);
       });
 
     this.cargarPlatos();
   }
 
-  alternarSonido(): void {
-    const activo = !this.sonido();
-    this.sonido.set(activo);
-    localStorage.setItem(CLAVE_SONIDO, activo ? '1' : '0');
-    // El clic sirve de permiso para el audio; se suena una vez para que se sepa cómo es
-    if (activo) this.ding();
+  textoLlamado(llamado: Llamado): string {
+    return llamado.tipo === 'cuenta'
+      ? `Mesa ${llamado.mesa_numero} pide la cuenta`
+      : `Mesa ${llamado.mesa_numero} llama al mesero`;
   }
 
-  /** Compara con la consulta anterior. En la primera carga no se avisa nada. */
-  private marcarRecienLlegados(pedidos: Pedido[]): void {
-    const ids = new Set(pedidos.map((p) => p.id));
-    const conocidos = this.idsConocidos;
-    this.idsConocidos = ids;
-    if (!conocidos) return;
-
-    const nuevos = pedidos.filter((p) => !conocidos.has(p.id)).map((p) => p.id);
-    if (nuevos.length === 0) return;
+  /** Ilumina las comandas que no estaban en la consulta anterior. Devuelve si hubo alguna. */
+  private marcarRecienLlegados(pedidos: Pedido[]): boolean {
+    const nuevos = nuevosDesde(this.idsConocidos, pedidos).map((p) => p.id);
+    this.idsConocidos = new Set(pedidos.map((p) => p.id));
+    if (nuevos.length === 0) return false;
     this.recienLlegados.update((s) => new Set([...s, ...nuevos]));
     setTimeout(() => this.recienLlegados.update((s) => new Set([...s].filter((id) => !nuevos.includes(id)))), 1200);
-    if (this.sonido()) this.ding();
+    return true;
   }
 
-  /** "Ding" corto armado con Web Audio: un tono que se apaga solo, sin archivos de sonido. */
-  private ding(): void {
-    try {
-      this.audio ??= new AudioContext();
-      const ctx = this.audio;
-      if (ctx.state === 'suspended') void ctx.resume();
-      const t = ctx.currentTime;
-      const tono = ctx.createOscillator();
-      const volumen = ctx.createGain();
-      tono.type = 'sine';
-      tono.frequency.setValueAtTime(1320, t);
-      tono.frequency.exponentialRampToValueAtTime(880, t + 0.25);
-      volumen.gain.setValueAtTime(0.0001, t);
-      volumen.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
-      volumen.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
-      tono.connect(volumen).connect(ctx.destination);
-      tono.start(t);
-      tono.stop(t + 0.65);
-    } catch {
-      // Sin Web Audio la cocina sigue funcionando, solo que en silencio
+  private avisarLlamados(llamados: Llamado[]): boolean {
+    const nuevos = nuevosDesde(this.llamadosConocidos, llamados);
+    this.llamadosConocidos = new Set(llamados.map((l) => l.id));
+    for (const l of nuevos) this.avisos.mostrar({ tono: 'llamado', texto: this.textoLlamado(l) });
+    return nuevos.length > 0;
+  }
+
+  private avisarCancelaciones(cancelados: Pedido[]): boolean {
+    const nuevos = nuevosDesde(this.cancelacionesConocidas, cancelados);
+    // Un pedido cancelado sigue en la lista 10 minutos: mientras esté ahí ya se conoce y no se repite el aviso
+    this.cancelacionesConocidas = new Set(cancelados.map((p) => p.id));
+    for (const p of nuevos) {
+      this.avisos.mostrar({
+        tono: 'cancelado',
+        texto: `La mesa ${p.mesa_numero} canceló el pedido #${p.id}: ${p.motivo_cancelacion}`,
+      });
     }
+    return nuevos.length > 0;
   }
 
   abrirCarta(): void {
@@ -170,7 +181,11 @@ export class Cocina implements OnInit {
   }
 
   avanzar(pedido: Pedido): void {
-    this.api.avanzarPedido(pedido.id).subscribe((actualizado) => this.reemplazar(actualizado));
+    this.api.avanzarPedido(pedido.id).subscribe({
+      next: (actualizado) => this.reemplazar(actualizado),
+      // Por ejemplo, el cliente lo canceló justo antes: se avisa y la próxima consulta lo quita
+      error: (err: HttpErrorResponse) => this.avisarError(err),
+    });
   }
 
   pedirConfirmacion(pedido: Pedido): void {
@@ -182,7 +197,14 @@ export class Cocina implements OnInit {
     const motivo = this.motivoElegido();
     if (!motivo) return;
     this.confirmando.set(null);
-    this.api.cancelarPedido(pedido.id, motivo).subscribe((actualizado) => this.reemplazar(actualizado));
+    this.api.cancelarPedido(pedido.id, motivo).subscribe({
+      next: (actualizado) => this.reemplazar(actualizado),
+      error: (err: HttpErrorResponse) => this.avisarError(err),
+    });
+  }
+
+  private avisarError(err: HttpErrorResponse): void {
+    this.avisos.mostrar({ tono: 'cancelado', texto: err.error?.detail ?? 'No se pudo cambiar el pedido.' });
   }
 
   private reemplazar(actualizado: Pedido): void {

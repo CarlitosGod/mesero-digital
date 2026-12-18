@@ -116,7 +116,15 @@
             }
           </div>
 
-          @if (pedido.estado === 'cancelado') {
+          @if (pedido.estado === 'cancelado' && pedido.cancelado_por === 'cliente') {
+            <div class="aviso-cancelado">
+              <span class="equis" aria-hidden="true">✕</span>
+              <div>
+                <p class="motivo-cancelacion">Cancelaste este pedido</p>
+                <p class="suave">Motivo: {{ pedido.motivo_cancelacion_display }}</p>
+              </div>
+            </div>
+          } @else if (pedido.estado === 'cancelado') {
             <div class="aviso-cancelado" role="alert">
               <span class="equis" aria-hidden="true">✕</span>
               <div>
@@ -138,6 +146,36 @@
                 </li>
               }
             </ol>
+          }
+
+          <!-- Mientras la cocina no lo empiece, el cliente lo puede cancelar -->
+          @if (pedido.estado === 'recibido') {
+            @if (cancelando() === pedido.id) {
+              <div class="cancelar-pedido">
+                <label [for]="'motivo-' + pedido.id">¿Por qué lo cancelas?</label>
+                <input
+                  [id]="'motivo-' + pedido.id"
+                  maxlength="255"
+                  placeholder="Ej: me equivoqué de plato"
+                  [(ngModel)]="motivoCancelacion"
+                />
+                <div class="cancelar-acciones">
+                  <button
+                    class="btn-peligro"
+                    [disabled]="!motivoValido() || enviandoCancelacion()"
+                    (click)="confirmarCancelacion(pedido)"
+                  >
+                    {{ enviandoCancelacion() ? 'Cancelando…' : 'Confirmar cancelación' }}
+                  </button>
+                  <button class="btn-texto" (click)="cancelando.set(null)">Volver</button>
+                </div>
+              </div>
+            } @else {
+              <button class="btn-texto btn-cancelar-pedido" (click)="abrirCancelacion(pedido)">Cancelar pedido</button>
+            }
+          }
+          @if (errorCancelacion()?.id === pedido.id) {
+            <p class="error" role="alert">{{ errorCancelacion()?.texto }}</p>
           }
 
           <ul class="lineas">

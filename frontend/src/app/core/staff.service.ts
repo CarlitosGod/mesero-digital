@@ -15,6 +15,11 @@ export class StaffService {
     return this.http.get<Pedido[]>(`${this.base}/pedidos/`, { params: { activos: 1 } });
   }
 
+  /** Pedidos que cancelaron los clientes en los últimos minutos, para avisarle a la cocina. */
+  canceladosPorCliente(): Observable<Pedido[]> {
+    return this.http.get<Pedido[]>(`${this.base}/pedidos/`, { params: { cancelados_cliente: 1 } });
+  }
+
   avanzarPedido(id: number): Observable<Pedido> {
     return this.http.post<Pedido>(`${this.base}/pedidos/${id}/avanzar/`, {});
   }

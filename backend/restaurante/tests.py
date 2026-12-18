@@ -109,6 +109,20 @@ class PersonalTests(BaseTest):
         self.assertEqual(res.status_code, 400)
         self.assertEqual(Pedido.objects.get(pk=pedido_id).estado, "recibido")
 
+    def test_cocina_no_cancela_un_pedido_listo(self):
+        pedido_id = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+        Pedido.objects.filter(pk=pedido_id).update(estado="listo")
+        res = self.client.post(f"/api/staff/pedidos/{pedido_id}/cancelar/", {"motivo": "duplicado"}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(Pedido.objects.get(pk=pedido_id).estado, "listo")
+
+    def test_cancelacion_de_la_cocina_queda_a_su_nombre(self):
+        pedido_id = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+        Pedido.objects.filter(pk=pedido_id).update(estado="en_preparacion")
+        res = self.client.post(f"/api/staff/pedidos/{pedido_id}/cancelar/", {"motivo": "duplicado"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(Pedido.objects.get(pk=pedido_id).cancelado_por, "cocina")
+
     def test_mesa_ve_el_pedido_cancelado_con_su_motivo_sin_cobrarlo(self):
         cancelado = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
         self.pedir([{"plato": self.plato.id, "cantidad": 2}])
@@ -140,6 +154,75 @@ class PersonalTests(BaseTest):
         self.admin.save()
         res = self.client.post("/api/auth/login/", {"username": "admin", "password": "clave"})
         self.assertIn("token", res.data)
+
+
+class CancelacionClienteTests(BaseTest):
+    """El cliente cancela su propio pedido desde el celular."""
+
+    def setUp(self):
+        super().setUp()
+        self.pedido_id = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+
+    def cancelar(self, motivo="Me equivoqué de plato", pedido_id=None, url_mesa=None):
+        url = f"{url_mesa or self.url_mesa}/pedidos/{pedido_id or self.pedido_id}/cancelar/"
+        datos = {} if motivo is None else {"motivo": motivo}
+        return self.client.post(url, datos, format="json")
+
+    def poner_estado(self, estado):
+        Pedido.objects.filter(pk=self.pedido_id).update(estado=estado)
+
+    def test_cliente_cancela_pedido_recibido(self):
+        res = self.cancelar("Me equivoqué de plato")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["cancelado_por"], "cliente")
+        self.assertEqual(res.data["motivo_cancelacion_display"], "Me equivoqué de plato")
+
+        pedido = Pedido.objects.get(pk=self.pedido_id)
+        self.assertEqual(pedido.estado, "cancelado")
+        self.assertEqual(pedido.motivo_cancelacion, "Me equivoqué de plato")
+        self.assertEqual(pedido.cancelado_por, "cliente")
+        # Y ya no suma a la cuenta de la mesa
+        self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").data["total"], "0.00")
+
+    def test_no_se_cancela_si_la_cocina_ya_lo_empezo(self):
+        for estado in ("en_preparacion", "listo", "entregado"):
+            with self.subTest(estado=estado):
+                self.poner_estado(estado)
+                res = self.cancelar()
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("La cocina ya empezó a preparar tu pedido", res.data["detail"])
+                self.assertEqual(res.data["pedido"]["estado"], estado)  # para que el celular se actualice
+                self.assertEqual(Pedido.objects.get(pk=self.pedido_id).estado, estado)
+
+    def test_motivo_obligatorio_y_de_al_menos_3_caracteres(self):
+        for motivo in (None, "", "   ", "no", "x" * 256):
+            with self.subTest(motivo=motivo):
+                self.assertEqual(self.cancelar(motivo).status_code, 400)
+        self.assertEqual(Pedido.objects.get(pk=self.pedido_id).estado, "recibido")
+
+    def test_no_se_cancela_un_pedido_de_otra_mesa(self):
+        otra = Mesa.objects.create(numero=2)
+        res = self.cancelar(url_mesa=f"/api/mesas/{otra.token}")
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(Pedido.objects.get(pk=self.pedido_id).estado, "recibido")
+
+    def test_si_el_cliente_cancela_primero_la_cocina_no_lo_puede_avanzar(self):
+        self.cancelar()
+        self.client.force_authenticate(self.admin)
+        res = self.client.post(f"/api/staff/pedidos/{self.pedido_id}/avanzar/")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["detail"], "La mesa 1 canceló este pedido.")
+        self.assertEqual(Pedido.objects.get(pk=self.pedido_id).estado, "cancelado")
+
+    def test_la_cocina_ve_las_cancelaciones_recientes_del_cliente(self):
+        otro = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+        self.cancelar()
+        self.client.force_authenticate(self.admin)
+        self.client.post(f"/api/staff/pedidos/{otro}/cancelar/", {"motivo": "duplicado"}, format="json")
+
+        res = self.client.get("/api/staff/pedidos/", {"cancelados_cliente": 1})
+        self.assertEqual([p["id"] for p in res.data], [self.pedido_id])  # el que canceló la cocina no
+        self.assertEqual(res.data[0]["motivo_cancelacion"], "Me equivoqué de plato")
 
 
 class ComandosDemoTests(BaseTest):
