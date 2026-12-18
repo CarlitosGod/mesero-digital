@@ -1,0 +1,76 @@
+<app-staff-nav />
+
+<main class="salon">
+  <section class="llamados" aria-labelledby="t-llamados">
+    <h2 id="t-llamados">Mesas que te necesitan</h2>
+    @for (llamado of llamados(); track llamado.id) {
+      <div class="llamado" [attr.data-tipo]="llamado.tipo">
+        <strong class="llamado-mesa">{{ llamado.mesa_numero }}</strong>
+        <div>
+          <p>{{ llamado.tipo === 'cuenta' ? 'Pide la cuenta' : 'Llama al mesero' }}</p>
+          <p class="suave">Desde las {{ llamado.creado | date: 'shortTime' }}</p>
+        </div>
+        <button class="btn" (click)="atender(llamado)">Ya fui</button>
+      </div>
+    } @empty {
+      <p class="suave">Nadie está llamando ahora.</p>
+    }
+  </section>
+
+  <section aria-labelledby="t-mesas">
+    <h2 id="t-mesas">Salón</h2>
+    <div class="grilla-mesas">
+      @for (mesa of mesas(); track mesa.id) {
+        <article
+          class="mesa"
+          [class.ocupada]="mesa.pedidos_abiertos > 0"
+          [class.llamando]="mesa.llamados.length > 0"
+        >
+          <div class="mesa-tile-cab">
+            <strong class="mesa-num">{{ mesa.numero }}</strong>
+            <span class="suave">{{ mesa.capacidad }} puestos</span>
+          </div>
+          @if (mesa.pedidos_abiertos > 0) {
+            <p class="mesa-total">{{ mesa.total | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}</p>
+            <p class="suave">{{ mesa.pedidos_abiertos }} {{ mesa.pedidos_abiertos === 1 ? 'pedido' : 'pedidos' }}</p>
+          } @else {
+            <p class="mesa-libre">Libre</p>
+          }
+          @for (tipo of mesa.llamados; track tipo) {
+            <span class="etiqueta">{{ tipo === 'cuenta' ? 'Pide la cuenta' : 'Llama al mesero' }}</span>
+          }
+
+          @if (confirmando() === mesa.id) {
+            <div class="confirmar">
+              <p>¿Cobrar {{ mesa.total | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}?</p>
+              <button class="btn-exito" (click)="cobrar(mesa)">Sí, cobrar</button>
+              <button class="btn-texto" (click)="confirmando.set(null)">No</button>
+            </div>
+          } @else {
+            <div class="mesa-acciones">
+              @if (mesa.pedidos_abiertos > 0) {
+                <button class="btn" (click)="confirmando.set(mesa.id)">Cobrar</button>
+              }
+              <button class="btn-texto" (click)="qrAbierto.set(mesa)">Ver QR</button>
+            </div>
+          }
+          @if (errorMesa()?.id === mesa.id) {
+            <p class="error" role="alert">{{ errorMesa()?.texto }}</p>
+          }
+        </article>
+      }
+    </div>
+  </section>
+</main>
+
+@if (qrAbierto(); as mesa) {
+  <div class="fondo" (click)="qrAbierto.set(null)"></div>
+  <aside class="panel panel-qr" role="dialog" aria-modal="true" aria-labelledby="t-qr">
+    <div class="marcador"><span>Mesa</span><strong>{{ mesa.numero }}</strong></div>
+    <h2 id="t-qr" class="sr-only">QR de la mesa {{ mesa.numero }}</h2>
+    <img class="qr" [src]="api.qrUrl(mesa.token)" alt="Código QR de la mesa {{ mesa.numero }}" />
+    <p class="suave">Imprímelo y ponlo en la mesa. Al escanearlo, el cliente ve la carta.</p>
+    <a [href]="'/mesa/' + mesa.token" target="_blank">Abrir la vista del cliente</a>
+    <button class="btn-texto" (click)="qrAbierto.set(null)">Cerrar</button>
+  </aside>
+}

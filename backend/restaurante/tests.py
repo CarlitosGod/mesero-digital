@@ -1,0 +1,134 @@
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from rest_framework.test import APITestCase
+
+from .models import Categoria, Llamado, Mesa, Pedido, Plato
+
+
+class BaseTest(APITestCase):
+    def setUp(self):
+        self.mesa = Mesa.objects.create(numero=1)
+        cat = Categoria.objects.create(nombre="Fuertes")
+        self.plato = Plato.objects.create(categoria=cat, nombre="Ajiaco", precio=Decimal("30000"))
+        self.agotado = Plato.objects.create(categoria=cat, nombre="Lechona", precio=Decimal("25000"), disponible=False)
+        self.url_mesa = f"/api/mesas/{self.mesa.token}"
+        self.admin = get_user_model().objects.create_superuser("admin", "a@a.com", "x")
+
+    def pedir(self, items):
+        return self.client.post(f"{self.url_mesa}/pedidos/", {"items": items}, format="json")
+
+
+class ClienteTests(BaseTest):
+    def test_menu_oculta_platos_no_disponibles(self):
+        res = self.client.get("/api/menu/")
+        nombres = [p["nombre"] for c in res.data for p in c["platos"]]
+        self.assertEqual(nombres, ["Ajiaco"])
+
+    def test_crear_pedido_guarda_precio_y_total(self):
+        res = self.pedir([{"plato": self.plato.id, "cantidad": 2}])
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(Decimal(res.data["total"]), Decimal("60000"))
+
+        # Si después cambia el precio en la carta, el pedido conserva el original
+        self.plato.precio = Decimal("99999")
+        self.plato.save()
+        cuenta = self.client.get(f"{self.url_mesa}/pedidos/")
+        self.assertEqual(cuenta.data["total"], "60000.00")
+
+    def test_no_se_puede_pedir_plato_agotado(self):
+        res = self.pedir([{"plato": self.agotado.id, "cantidad": 1}])
+        self.assertEqual(res.status_code, 400)
+
+    def test_pedido_vacio_es_rechazado(self):
+        self.assertEqual(self.pedir([]).status_code, 400)
+
+    def test_token_invalido_da_404(self):
+        res = self.client.get("/api/mesas/00000000-0000-0000-0000-000000000000/")
+        self.assertEqual(res.status_code, 404)
+
+    def test_llamado_repetido_no_se_duplica(self):
+        self.client.post(f"{self.url_mesa}/llamar/", {"tipo": "mesero"}, format="json")
+        res = self.client.post(f"{self.url_mesa}/llamar/", {"tipo": "mesero"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(Llamado.objects.count(), 1)
+
+    def test_cliente_no_entra_a_vistas_del_personal(self):
+        self.assertIn(self.client.get("/api/staff/pedidos/").status_code, (401, 403))
+        res = self.client.patch(f"/api/staff/platos/{self.plato.id}/", {"disponible": False}, format="json")
+        self.assertIn(res.status_code, (401, 403))
+
+
+class PersonalTests(BaseTest):
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.admin)
+
+    def test_flujo_completo_hasta_cobrar(self):
+        pedido_id = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+
+        # No se puede cobrar con el pedido aún en cocina
+        self.assertEqual(self.client.post(f"/api/staff/mesas/{self.mesa.id}/cerrar/").status_code, 400)
+
+        for esperado in ["en_preparacion", "listo", "entregado"]:
+            res = self.client.post(f"/api/staff/pedidos/{pedido_id}/avanzar/")
+            self.assertEqual(res.data["estado"], esperado)
+        self.assertEqual(self.client.post(f"/api/staff/pedidos/{pedido_id}/avanzar/").status_code, 400)
+
+        res = self.client.post(f"/api/staff/mesas/{self.mesa.id}/cerrar/")
+        self.assertEqual(res.data["pedidos_pagados"], 1)
+        self.assertTrue(Pedido.objects.get(pk=pedido_id).pagado)
+
+    def test_cocina_ve_tambien_los_platos_agotados(self):
+        res = self.client.get("/api/staff/platos/")
+        self.assertEqual({p["nombre"]: p["disponible"] for p in res.data}, {"Ajiaco": True, "Lechona": False})
+
+    def test_cocina_agota_un_plato_y_desaparece_de_la_carta(self):
+        res = self.client.patch(f"/api/staff/platos/{self.plato.id}/", {"disponible": False}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.data["disponible"])
+
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get("/api/menu/").data, [])
+        self.assertEqual(self.pedir([{"plato": self.plato.id, "cantidad": 1}]).status_code, 400)
+
+    def test_cocina_vuelve_a_ofrecer_un_plato(self):
+        self.client.patch(f"/api/staff/platos/{self.agotado.id}/", {"disponible": True}, format="json")
+        self.agotado.refresh_from_db()
+        self.assertTrue(self.agotado.disponible)
+
+    def test_cocina_solo_puede_cambiar_la_disponibilidad(self):
+        self.client.patch(f"/api/staff/platos/{self.plato.id}/", {"nombre": "Otro"}, format="json")
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.nombre, "Ajiaco")
+
+    def test_cancelar_exige_motivo(self):
+        pedido_id = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+        self.assertEqual(self.client.post(f"/api/staff/pedidos/{pedido_id}/cancelar/").status_code, 400)
+        res = self.client.post(f"/api/staff/pedidos/{pedido_id}/cancelar/", {"motivo": "inventado"}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(Pedido.objects.get(pk=pedido_id).estado, "recibido")
+
+    def test_mesa_ve_el_pedido_cancelado_con_su_motivo_sin_cobrarlo(self):
+        cancelado = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+        self.pedir([{"plato": self.plato.id, "cantidad": 2}])
+        self.client.post(f"/api/staff/pedidos/{cancelado}/cancelar/", {"motivo": "sin_ingredientes"}, format="json")
+
+        cuenta = self.client.get(f"{self.url_mesa}/pedidos/").data
+        pedido = next(p for p in cuenta["pedidos"] if p["id"] == cancelado)
+        self.assertEqual(pedido["estado"], "cancelado")
+        self.assertEqual(pedido["motivo_cancelacion_display"], "Se nos acabaron los ingredientes de algún plato")
+        self.assertEqual(cuenta["total"], "60000.00")  # solo el pedido que sigue vivo
+
+    def test_al_cobrar_la_mesa_los_cancelados_ya_no_aparecen(self):
+        pedido_id = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+        self.client.post(f"/api/staff/pedidos/{pedido_id}/cancelar/", {"motivo": "duplicado"}, format="json")
+        self.client.post(f"/api/staff/mesas/{self.mesa.id}/cerrar/")
+        self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").data["pedidos"], [])
+
+    def test_login_devuelve_token(self):
+        self.client.force_authenticate(None)
+        self.admin.set_password("clave")
+        self.admin.save()
+        res = self.client.post("/api/auth/login/", {"username": "admin", "password": "clave"})
+        self.assertIn("token", res.data)

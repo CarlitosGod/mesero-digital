@@ -1,0 +1,119 @@
+<app-staff-nav />
+
+<div class="barra-cocina">
+  <button class="btn-claro" (click)="abrirCarta()">
+    Disponibilidad de platos
+    @if (agotados() > 0) {
+      <span class="burbuja">{{ agotados() }} agotado{{ agotados() === 1 ? '' : 's' }}</span>
+    }
+  </button>
+</div>
+
+<main class="tablero">
+  @for (col of columnas; track col.estado) {
+    <section class="columna" [attr.aria-labelledby]="'col-' + col.estado">
+      <h2 [id]="'col-' + col.estado">
+        {{ col.titulo }}
+        <span class="conteo">{{ porEstado()[col.estado]?.length ?? 0 }}</span>
+      </h2>
+
+      @for (pedido of porEstado()[col.estado] ?? []; track pedido.id) {
+        <article class="comanda" [class.demorado]="demorado(pedido)">
+          <div class="comanda-cab">
+            <strong class="comanda-mesa">Mesa {{ pedido.mesa_numero }}</strong>
+            <span class="comanda-num">#{{ pedido.id }}</span>
+          </div>
+          <p class="comanda-tiempo">
+            @if (minutos(pedido) === 0) {
+              Llegó hace un momento
+            } @else {
+              Hace {{ minutos(pedido) }} min
+            }
+          </p>
+
+          <ul class="comanda-items">
+            @for (item of pedido.items; track item.id) {
+              <li>
+                <span class="cant">{{ item.cantidad }}</span>
+                <span>
+                  {{ item.plato_nombre }}
+                  @if (item.comentario) {
+                    <em>{{ item.comentario }}</em>
+                  }
+                </span>
+              </li>
+            }
+          </ul>
+          @if (pedido.nota) {
+            <p class="comanda-nota">{{ pedido.nota }}</p>
+          }
+
+          @if (confirmando() === pedido.id) {
+            <fieldset class="confirmar">
+              <legend>¿Por qué se cancela el pedido de la mesa {{ pedido.mesa_numero }}?</legend>
+              <div class="motivos">
+                @for (m of motivos; track m.valor) {
+                  <label class="motivo" [class.elegido]="motivoElegido() === m.valor">
+                    <input
+                      type="radio"
+                      [name]="'motivo-' + pedido.id"
+                      [value]="m.valor"
+                      [checked]="motivoElegido() === m.valor"
+                      (change)="motivoElegido.set(m.valor)"
+                    />
+                    {{ m.texto }}
+                  </label>
+                }
+              </div>
+              <button class="btn-peligro" [disabled]="!motivoElegido()" (click)="cancelar(pedido)">
+                Cancelar pedido
+              </button>
+              <button class="btn-texto" (click)="confirmando.set(null)">Volver</button>
+            </fieldset>
+          } @else {
+            <div class="comanda-acciones">
+              <button class="btn" (click)="avanzar(pedido)">{{ col.boton }}</button>
+              <button class="btn-texto" (click)="pedirConfirmacion(pedido)">Cancelar</button>
+            </div>
+          }
+        </article>
+      } @empty {
+        <p class="columna-vacia">Sin pedidos aquí.</p>
+      }
+    </section>
+  }
+</main>
+
+@if (cartaAbierta()) {
+  <div class="fondo" (click)="cartaAbierta.set(false)"></div>
+  <section class="panel panel-carta" role="dialog" aria-modal="true" aria-labelledby="titulo-carta">
+    <div class="comanda-cab">
+      <h2 id="titulo-carta">Disponibilidad de platos</h2>
+      <button class="btn-texto" (click)="cartaAbierta.set(false)">Cerrar</button>
+    </div>
+    <p class="suave">Los platos agotados desaparecen de la carta del cliente al instante.</p>
+
+    @for (grupo of platosPorCategoria(); track grupo[0]) {
+      <h3 class="carta-categoria">{{ grupo[0] }}</h3>
+      @for (plato of grupo[1]; track plato.id) {
+        <div class="plato-cocina" [class.agotado]="!plato.disponible">
+          <span>
+            {{ plato.nombre }}
+            @if (!plato.disponible) {
+              <span class="etiqueta-agotado">Agotado</span>
+            }
+          </span>
+          <button
+            [class]="plato.disponible ? 'btn-texto' : 'btn'"
+            [disabled]="guardando() === plato.id"
+            (click)="cambiarDisponibilidad(plato)"
+          >
+            {{ plato.disponible ? 'Agotar' : 'Volver a ofrecer' }}
+          </button>
+        </div>
+      }
+    } @empty {
+      <p class="suave">Cargando platos…</p>
+    }
+  </section>
+}

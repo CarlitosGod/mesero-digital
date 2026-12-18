@@ -1,0 +1,95 @@
+// Tipos que devuelve la API de Django. Los decimales llegan como string ("38000.00").
+
+export interface Plato {
+  id: number;
+  nombre: string;
+  descripcion: string;
+  precio: string;
+  imagen_url: string;
+  tiempo_preparacion: number;
+}
+
+// Cómo ve la cocina un plato: incluye los agotados para poder volver a ofrecerlos
+export interface PlatoCocina {
+  id: number;
+  nombre: string;
+  categoria: string;
+  disponible: boolean;
+}
+
+export interface Categoria {
+  id: number;
+  nombre: string;
+  platos: Plato[];
+}
+
+export interface Mesa {
+  id: number;
+  numero: number;
+  capacidad: number;
+  token: string;
+}
+
+export type EstadoPedido = 'recibido' | 'en_preparacion' | 'listo' | 'entregado' | 'cancelado';
+
+// Deben coincidir con Pedido.MotivoCancelacion en el backend (models.py)
+export type MotivoCancelacion =
+  | 'sin_ingredientes'
+  | 'cocina_saturada'
+  | 'duplicado'
+  | 'solicitud_cliente'
+  | 'otro';
+
+export interface ItemPedido {
+  id: number;
+  plato: number;
+  plato_nombre: string;
+  cantidad: number;
+  precio_unitario: string;
+  comentario: string;
+  subtotal: string;
+}
+
+export interface Pedido {
+  id: number;
+  mesa_numero: number;
+  estado: EstadoPedido;
+  estado_display: string;
+  nota: string;
+  motivo_cancelacion: MotivoCancelacion | '';
+  motivo_cancelacion_display: string; // el texto que lee el cliente
+  pagado: boolean;
+  creado: string;
+  actualizado: string;
+  items: ItemPedido[];
+  total: string;
+}
+
+export interface CuentaMesa {
+  pedidos: Pedido[];
+  total: string;
+}
+
+export type TipoLlamado = 'mesero' | 'cuenta';
+
+export interface Llamado {
+  id: number;
+  mesa_numero: number;
+  tipo: TipoLlamado;
+  tipo_display: string;
+  atendido: boolean;
+  creado: string;
+}
+
+export interface ResumenMesa extends Mesa {
+  pedidos_abiertos: number;
+  total: string;
+  llamados: TipoLlamado[];
+}
+
+// Lo que el cliente va armando antes de enviar el pedido
+export interface ItemCarrito {
+  plato: Plato;
+  cantidad: number;
+  comentario: string;
+}

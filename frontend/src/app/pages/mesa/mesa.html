@@ -1,0 +1,197 @@
+@if (error()) {
+  <main class="vacio">
+    <h1>Esta mesa no aparece</h1>
+    <p>{{ error() }}</p>
+    <p class="suave">Pídele a alguien del restaurante que revise el código de tu mesa.</p>
+  </main>
+} @else {
+  <header class="mesa-cab">
+    <div class="marcador" aria-label="Mesa {{ mesa()?.numero }}">
+      <span>Mesa</span>
+      <strong>{{ mesa()?.numero ?? '–' }}</strong>
+    </div>
+    <div class="servicio">
+      <button
+        class="btn-servicio"
+        [class.enviado]="yaLlamado('mesero')"
+        [disabled]="yaLlamado('mesero')"
+        (click)="llamar('mesero')"
+      >
+        {{ yaLlamado('mesero') ? 'Mesero en camino' : 'Llamar al mesero' }}
+      </button>
+      <button
+        class="btn-servicio"
+        [class.enviado]="yaLlamado('cuenta')"
+        [disabled]="yaLlamado('cuenta')"
+        (click)="llamar('cuenta')"
+      >
+        {{ yaLlamado('cuenta') ? 'Cuenta en camino' : 'Pedir la cuenta' }}
+      </button>
+    </div>
+  </header>
+
+  <nav class="pestanas" aria-label="Secciones">
+    <button [class.activa]="vista() === 'carta'" [attr.aria-current]="vista() === 'carta'" (click)="vista.set('carta')">
+      Carta
+    </button>
+    <button [class.activa]="vista() === 'cuenta'" [attr.aria-current]="vista() === 'cuenta'" (click)="vista.set('cuenta')">
+      Mi cuenta
+      @if (pedidosEnCurso() > 0) {
+        <span class="burbuja" aria-label="{{ pedidosEnCurso() }} en curso">{{ pedidosEnCurso() }}</span>
+      }
+    </button>
+  </nav>
+
+  @if (vista() === 'carta') {
+    <div class="atajos" aria-label="Ir a una categoría">
+      @for (cat of categorias(); track cat.id) {
+        <button (click)="irACategoria(cat.id)">{{ cat.nombre }}</button>
+      }
+    </div>
+  }
+
+  <main class="contenido">
+    @if (vista() === 'carta') {
+      @for (cat of categorias(); track cat.id) {
+        <section class="categoria" [id]="'cat-' + cat.id">
+          <h2>{{ cat.nombre }}</h2>
+          @for (plato of cat.platos; track plato.id) {
+            <article class="plato" [class.elegido]="carrito.cantidadDe(plato.id) > 0">
+              <div class="plato-info">
+                <h3>{{ plato.nombre }}</h3>
+                @if (plato.descripcion) {
+                  <p class="plato-desc">{{ plato.descripcion }}</p>
+                }
+                <p class="plato-meta">
+                  <span class="precio">{{ plato.precio | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}</span>
+                  <span class="suave">{{ plato.tiempo_preparacion }} min</span>
+                </p>
+              </div>
+              @if (carrito.cantidadDe(plato.id) === 0) {
+                <button class="btn-agregar" (click)="carrito.agregar(plato)">Agregar</button>
+              } @else {
+                <div class="contador" role="group" [attr.aria-label]="'Cantidad de ' + plato.nombre">
+                  <button (click)="carrito.quitar(plato.id)" [attr.aria-label]="'Quitar un ' + plato.nombre">−</button>
+                  <span aria-live="polite">{{ carrito.cantidadDe(plato.id) }}</span>
+                  <button (click)="carrito.agregar(plato)" [attr.aria-label]="'Agregar otro ' + plato.nombre">+</button>
+                </div>
+              }
+            </article>
+          }
+        </section>
+      } @empty {
+        <p class="suave cargando">Cargando la carta…</p>
+      }
+    } @else {
+      @for (pedido of cuenta().pedidos; track pedido.id) {
+        <article class="comanda" [class.pedido-cancelado]="pedido.estado === 'cancelado'">
+          <div class="comanda-cab">
+            <h2>Pedido #{{ pedido.id }}</h2>
+            @if (pedido.estado === 'cancelado') {
+              <p class="cancelado-titulo">Pedido cancelado</p>
+            } @else {
+              <span class="suave">{{ pedido.total | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}</span>
+            }
+          </div>
+
+          @if (pedido.estado === 'cancelado') {
+            <div class="aviso-cancelado" role="alert">
+              <span class="equis" aria-hidden="true">✕</span>
+              <div>
+                <p class="motivo-cancelacion">
+                  {{ pedido.motivo_cancelacion_display || 'La cocina no pudo preparar este pedido.' }}
+                </p>
+                <p class="suave">Si quieres otra cosa, pídela en la carta o llama al mesero.</p>
+              </div>
+            </div>
+          } @else {
+            <ol class="progreso" [attr.aria-label]="'Estado: ' + pedido.estado_display">
+              @for (paso of pasos; track paso.estado; let i = $index) {
+                <li
+                  [class.hecho]="i < pasoActual(pedido.estado)"
+                  [class.actual]="i === pasoActual(pedido.estado)"
+                  [attr.aria-current]="i === pasoActual(pedido.estado) ? 'step' : null"
+                >
+                  {{ paso.texto }}
+                </li>
+              }
+            </ol>
+          }
+
+          <ul class="lineas">
+            @for (item of pedido.items; track item.id) {
+              <li>
+                <span>
+                  {{ item.cantidad }} × {{ item.plato_nombre }}
+                  @if (item.comentario) {
+                    <em>{{ item.comentario }}</em>
+                  }
+                </span>
+                <span class="precio">{{ item.subtotal | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}</span>
+              </li>
+            }
+          </ul>
+        </article>
+      } @empty {
+        <div class="vacio-cuenta">
+          <p>Todavía no has pedido nada.</p>
+          <button class="btn" (click)="vista.set('carta')">Ver la carta</button>
+        </div>
+      }
+      @if (cuenta().pedidos.length > 0) {
+        <div class="total">
+          <span>Total de la mesa</span>
+          <strong>{{ cuenta().total | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}</strong>
+        </div>
+      }
+    }
+  </main>
+
+  @if (carrito.cantidadTotal() > 0 && !carritoAbierto()) {
+    <button class="btn-carrito" (click)="carritoAbierto.set(true)">
+      <span>Revisar pedido</span>
+      <span>
+        {{ carrito.cantidadTotal() }} {{ carrito.cantidadTotal() === 1 ? 'plato' : 'platos' }} ·
+        {{ carrito.total() | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}
+      </span>
+    </button>
+  }
+
+  @if (carritoAbierto()) {
+    <div class="fondo" (click)="carritoAbierto.set(false)"></div>
+    <aside class="panel comanda" role="dialog" aria-modal="true" aria-labelledby="titulo-carrito">
+      <h2 id="titulo-carrito">Tu pedido para la mesa {{ mesa()?.numero }}</h2>
+      @for (item of carrito.items(); track item.plato.id) {
+        <div class="item-carrito">
+          <div class="linea">
+            <span>{{ item.cantidad }} × {{ item.plato.nombre }}</span>
+            <span class="precio">{{ +item.plato.precio * item.cantidad | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}</span>
+          </div>
+          <label class="sr-only" [for]="'com-' + item.plato.id">Cambios para {{ item.plato.nombre }}</label>
+          <input
+            [id]="'com-' + item.plato.id"
+            placeholder="¿Algún cambio? Ej: sin cebolla"
+            [ngModel]="item.comentario"
+            (ngModelChange)="carrito.comentar(item.plato.id, $event)"
+          />
+        </div>
+      }
+      <label class="sr-only" for="nota">Nota para la cocina</label>
+      <textarea id="nota" placeholder="Nota para la cocina (opcional)" [(ngModel)]="nota" rows="2"></textarea>
+      <div class="total">
+        <span>Total</span>
+        <strong>{{ carrito.total() | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}</strong>
+      </div>
+      <button class="btn btn-grande" [disabled]="enviando()" (click)="enviarPedido()">
+        {{ enviando() ? 'Enviando…' : 'Enviar a la cocina' }}
+      </button>
+      <button class="btn-texto" (click)="carritoAbierto.set(false)">Seguir viendo la carta</button>
+    </aside>
+  }
+}
+
+<div class="aviso" role="status" aria-live="polite">
+  @if (aviso()) {
+    <p>{{ aviso() }}</p>
+  }
+</div>
