@@ -11,6 +11,9 @@ class Mesa(models.Model):
     capacidad = models.PositiveSmallIntegerField(default=4)
     token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     activa = models.BooleanField(default=True)
+    # Identifica la visita actual. Cambia cada vez que se cobra la mesa: el celular del cliente
+    # anterior se queda con el código viejo y ya no ve los pedidos de quienes se sientan después.
+    cuenta_actual = models.UUIDField(default=uuid.uuid4, editable=False)
 
     class Meta:
         ordering = ["numero"]

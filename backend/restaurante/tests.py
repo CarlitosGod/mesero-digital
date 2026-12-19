@@ -14,6 +14,17 @@ class BaseTest(APITestCase):
         self.agotado = Plato.objects.create(categoria=cat, nombre="Lechona", precio=Decimal("25000"), disponible=False)
         self.url_mesa = f"/api/mesas/{self.mesa.token}"
         self.admin = get_user_model().objects.create_superuser("admin", "a@a.com", "x")
+        # Como el celular: todas las peticiones del cliente llevan el código de la visita actual
+        self.usar_cuenta(self.mesa)
+
+    def usar_cuenta(self, mesa):
+        mesa.refresh_from_db()
+        self.client.credentials(HTTP_X_CUENTA=str(mesa.cuenta_actual))
+
+    def como_cliente(self):
+        """Deja de ser personal. force_authenticate(None) también borra el encabezado X-Cuenta."""
+        self.client.force_authenticate(None)
+        self.usar_cuenta(self.mesa)
 
     def pedir(self, items):
         return self.client.post(f"{self.url_mesa}/pedidos/", {"items": items}, format="json")
@@ -88,7 +99,7 @@ class PersonalTests(BaseTest):
         self.assertEqual(res.status_code, 200)
         self.assertFalse(res.data["disponible"])
 
-        self.client.force_authenticate(None)
+        self.como_cliente()
         self.assertEqual(self.client.get("/api/menu/").data, [])
         self.assertEqual(self.pedir([{"plato": self.plato.id, "cantidad": 1}]).status_code, 400)
 
@@ -138,6 +149,7 @@ class PersonalTests(BaseTest):
         pedido_id = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
         self.client.post(f"/api/staff/pedidos/{pedido_id}/cancelar/", {"motivo": "duplicado"}, format="json")
         self.client.post(f"/api/staff/mesas/{self.mesa.id}/cerrar/")
+        self.usar_cuenta(self.mesa)  # el siguiente cliente, con el código nuevo
         self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").data["pedidos"], [])
 
     def test_llamado_pendiente_aparece_en_la_cuenta_hasta_que_se_atiende(self):
@@ -149,7 +161,7 @@ class PersonalTests(BaseTest):
         self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").data["llamados_pendientes"], [])
 
     def test_login_devuelve_token(self):
-        self.client.force_authenticate(None)
+        self.como_cliente()
         self.admin.set_password("clave")
         self.admin.save()
         res = self.client.post("/api/auth/login/", {"username": "admin", "password": "clave"})
@@ -202,6 +214,7 @@ class CancelacionClienteTests(BaseTest):
 
     def test_no_se_cancela_un_pedido_de_otra_mesa(self):
         otra = Mesa.objects.create(numero=2)
+        self.usar_cuenta(otra)
         res = self.cancelar(url_mesa=f"/api/mesas/{otra.token}")
         self.assertEqual(res.status_code, 404)
         self.assertEqual(Pedido.objects.get(pk=self.pedido_id).estado, "recibido")
@@ -223,6 +236,60 @@ class CancelacionClienteTests(BaseTest):
         res = self.client.get("/api/staff/pedidos/", {"cancelados_cliente": 1})
         self.assertEqual([p["id"] for p in res.data], [self.pedido_id])  # el que canceló la cocina no
         self.assertEqual(res.data[0]["motivo_cancelacion"], "Me equivoqué de plato")
+
+
+class VisitasDeLaMesaTests(BaseTest):
+    """Cada cobro abre una visita nueva: el cliente anterior no ve los pedidos de los siguientes."""
+
+    def setUp(self):
+        super().setUp()
+        self.codigo_viejo = str(self.mesa.cuenta_actual)
+        pedido_id = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+        Pedido.objects.filter(pk=pedido_id).update(estado="entregado")
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.post(f"/api/staff/mesas/{self.mesa.id}/cerrar/").status_code, 200)
+        self.como_cliente()
+
+    def test_la_mesa_entrega_el_codigo_de_la_visita_actual(self):
+        res = self.client.get(f"{self.url_mesa}/")
+        self.mesa.refresh_from_db()
+        self.assertEqual(res.data["cuenta_actual"], str(self.mesa.cuenta_actual))
+        self.assertNotEqual(res.data["cuenta_actual"], self.codigo_viejo)
+
+    def test_con_el_codigo_viejo_la_cuenta_responde_409_sin_pedidos(self):
+        self.client.credentials(HTTP_X_CUENTA=self.codigo_viejo)
+        res = self.client.get(f"{self.url_mesa}/pedidos/")
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.data, {"detail": "cuenta_cerrada"})
+
+    def test_sin_codigo_tambien_responde_409(self):
+        self.client.credentials()
+        self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").status_code, 409)
+
+    def test_con_el_codigo_nuevo_la_cuenta_sale_vacia_y_se_pide_normal(self):
+        self.usar_cuenta(self.mesa)
+        cuenta = self.client.get(f"{self.url_mesa}/pedidos/").data
+        self.assertEqual(cuenta["pedidos"], [])
+        self.assertEqual(cuenta["total"], "0.00")
+
+        self.assertEqual(self.pedir([{"plato": self.plato.id, "cantidad": 2}]).status_code, 201)
+        self.assertEqual(self.client.get(f"{self.url_mesa}/pedidos/").data["total"], "60000.00")
+
+    def test_pedir_llamar_o_cancelar_con_el_codigo_viejo_responde_409(self):
+        # Un pedido de la visita nueva, que el celular viejo no debe poder tocar
+        self.usar_cuenta(self.mesa)
+        nuevo = self.pedir([{"plato": self.plato.id, "cantidad": 1}]).data["id"]
+
+        self.client.credentials(HTTP_X_CUENTA=self.codigo_viejo)
+        self.assertEqual(self.pedir([{"plato": self.plato.id, "cantidad": 1}]).status_code, 409)
+        res = self.client.post(f"{self.url_mesa}/llamar/", {"tipo": "mesero"}, format="json")
+        self.assertEqual(res.status_code, 409)
+        res = self.client.post(f"{self.url_mesa}/pedidos/{nuevo}/cancelar/", {"motivo": "No era mío"}, format="json")
+        self.assertEqual(res.status_code, 409)
+
+        self.assertEqual(Pedido.objects.filter(mesa=self.mesa, pagado=False).count(), 1)
+        self.assertEqual(Llamado.objects.count(), 0)
+        self.assertEqual(Pedido.objects.get(pk=nuevo).estado, "recibido")
 
 
 class ComandosDemoTests(BaseTest):
@@ -249,8 +316,11 @@ class ComandosDemoTests(BaseTest):
 
         self.pedir([{"plato": self.plato.id, "cantidad": 1}])
         self.client.post(f"{self.url_mesa}/llamar/", {"tipo": "cuenta"}, format="json")
+        codigo_antes = self.mesa.cuenta_actual
         call_command("reiniciar_demo", stdout=StringIO())
         self.assertEqual(Pedido.objects.count(), 0)
+        self.mesa.refresh_from_db()
+        self.assertNotEqual(self.mesa.cuenta_actual, codigo_antes)  # los celulares abiertos ven la cuenta cerrada
         self.assertEqual(Llamado.objects.count(), 0)
         self.assertTrue(Mesa.objects.filter(pk=self.mesa.pk).exists())  # la mesa y su QR se quedan
 

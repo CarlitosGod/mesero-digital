@@ -28,6 +28,7 @@ export interface Mesa {
   numero: number;
   capacidad: number;
   token: string;
+  cuenta_actual: string; // código de la visita actual; cambia cada vez que se cobra la mesa
 }
 
 export type EstadoPedido = 'recibido' | 'en_preparacion' | 'listo' | 'entregado' | 'cancelado';

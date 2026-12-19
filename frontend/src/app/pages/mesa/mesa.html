@@ -4,6 +4,13 @@
     <p>{{ error() }}</p>
     <p class="suave">Pídele a alguien del restaurante que revise el código de tu mesa.</p>
   </main>
+} @else if (cuentaCerrada()) {
+  <!-- La mesa se cobró: nada de la visita anterior ni de la siguiente queda a la vista -->
+  <main class="vacio">
+    <h1>Tu cuenta fue cerrada</h1>
+    <p>Gracias por tu visita.</p>
+    <button class="btn" (click)="empezarDeNuevo()">Empezar un pedido nuevo</button>
+  </main>
 } @else {
   <header class="mesa-cab">
     <div class="marcador" aria-label="Mesa {{ mesa()?.numero }}">

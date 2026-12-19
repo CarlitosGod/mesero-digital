@@ -1,14 +1,17 @@
+import uuid
 from datetime import timedelta
 
 import qrcode
 import qrcode.image.svg
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Prefetch
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.response import Response
 from rest_framework.mixins import ListModelMixin, UpdateModelMixin
@@ -38,6 +41,25 @@ def _mesa_activa(token):
     return get_object_or_404(Mesa, token=token, activa=True)
 
 
+class CuentaCerrada(APIException):
+    """El celular trae el código de una visita que ya se cobró."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "cuenta_cerrada"
+    default_code = "cuenta_cerrada"
+
+
+def _mesa_de_la_cuenta(request, token):
+    """La mesa, siempre que el celular mande en X-Cuenta el código de la visita actual.
+
+    Si no coincide (la mesa ya se cobró y se sentó otra gente) responde 409 sin mostrar nada.
+    """
+    mesa = _mesa_activa(token)
+    if request.headers.get("X-Cuenta", "").strip().lower() != str(mesa.cuenta_actual):
+        raise CuentaCerrada()
+    return mesa
+
+
 def _pedidos_con_items():
     return Pedido.objects.select_related("mesa").prefetch_related("items__plato")
 
@@ -61,7 +83,7 @@ def mesa_detalle(request, token):
 @api_view(["GET", "POST"])
 @permission_classes([AllowAny])
 def mesa_pedidos(request, token):
-    mesa = _mesa_activa(token)
+    mesa = _mesa_de_la_cuenta(request, token)
 
     if request.method == "POST":
         serializer = PedidoNuevoSerializer(data=request.data, context={"mesa": mesa})
@@ -84,7 +106,7 @@ def mesa_pedidos(request, token):
 @permission_classes([AllowAny])
 def mesa_cancelar_pedido(request, token, pedido_id):
     """El cliente cancela su pedido mientras la cocina no lo haya empezado."""
-    mesa = _mesa_activa(token)
+    mesa = _mesa_de_la_cuenta(request, token)
     pedido = get_object_or_404(Pedido, pk=pedido_id, mesa=mesa)  # pedido de otra mesa -> 404
 
     serializer = CancelacionClienteSerializer(data=request.data)
@@ -114,7 +136,7 @@ def mesa_cancelar_pedido(request, token, pedido_id):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def mesa_llamar(request, token):
-    mesa = _mesa_activa(token)
+    mesa = _mesa_de_la_cuenta(request, token)
     tipo = request.data.get("tipo")
     if tipo not in Llamado.Tipo.values:
         return Response({"tipo": "Debe ser 'mesero' o 'cuenta'."}, status=status.HTTP_400_BAD_REQUEST)
@@ -261,6 +283,7 @@ class MesaStaffViewSet(ReadOnlyModelViewSet):
         return Response(resultado)
 
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def cerrar(self, request, pk=None):
         """Cobra la mesa: marca sus pedidos como pagados y atiende los llamados pendientes."""
         mesa = self.get_object()
@@ -276,6 +299,9 @@ class MesaStaffViewSet(ReadOnlyModelViewSet):
         # Los cancelados se cierran con la cuenta para que no le aparezcan al siguiente cliente.
         mesa.pedidos.filter(pagado=False, estado=Pedido.Estado.CANCELADO).update(pagado=True)
         mesa.llamados.filter(atendido=False).update(atendido=True)
+        # Visita nueva: los celulares que tengan el código viejo ven "Tu cuenta fue cerrada"
+        mesa.cuenta_actual = uuid.uuid4()
+        mesa.save(update_fields=["cuenta_actual"])
         return Response({"pedidos_pagados": pagados})
 
 

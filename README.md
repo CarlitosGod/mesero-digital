@@ -194,6 +194,8 @@ Los QR de las mesas toman la dirección con la que abriste la página de Salón.
 | GET | `/api/staff/mesas/` | personal | resumen de cada mesa |
 | POST | `/api/staff/mesas/<id>/cerrar/` | personal | cobra la mesa |
 
+Las rutas de la cuenta del cliente (`pedidos/`, `pedidos/<id>/cancelar/` y `llamar/`) piden el encabezado `X-Cuenta` con el `cuenta_actual` que devuelve `/api/mesas/<token>/`. Ese código cambia cada vez que se cobra la mesa; con uno viejo responden `409 {"detail": "cuenta_cerrada"}` y no devuelven pedidos. Así el cliente anterior no ve lo que piden quienes se sientan después.
+
 Las rutas del personal piden el encabezado `Authorization: Token <token>` y un usuario con `is_staff`.
 
 ## Qué se usa de Angular

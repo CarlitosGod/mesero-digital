@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectorRef, Component, DestroyRef, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { forkJoin, switchMap, tap, timer } from 'rxjs';
+import { EMPTY, catchError, forkJoin, switchMap, tap, timer } from 'rxjs';
 
 import { AvisosPersonal, AvisosPila, nuevosDesde } from '../../core/avisos';
 import { EstadoPedido, Llamado, MotivoCancelacion, Pedido, PlatoCocina } from '../../core/models';
@@ -91,13 +91,15 @@ export class Cocina implements OnInit {
     timer(0, 5_000)
       .pipe(
         tap(() => this.ahora.set(Date.now())),
-        // Pedidos, llamados y cancelaciones de los clientes llegan juntos en cada consulta
+        // Pedidos, llamados y cancelaciones de los clientes llegan juntos en cada consulta.
+        // Si una consulta falla se salta y se reintenta en la siguiente: el error no debe
+        // llegar al subscribe, porque terminaría el polling y el tablero quedaría congelado.
         switchMap(() =>
           forkJoin({
             pedidos: this.api.pedidosActivos(),
             llamados: this.api.llamados(),
             cancelados: this.api.canceladosPorCliente(),
-          }),
+          }).pipe(catchError(() => EMPTY)),
         ),
         takeUntilDestroyed(this.destroyRef),
       )

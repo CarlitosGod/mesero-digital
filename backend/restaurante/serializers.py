@@ -37,7 +37,7 @@ class CategoriaSerializer(serializers.ModelSerializer):
 class MesaSerializer(serializers.ModelSerializer):
     class Meta:
         model = Mesa
-        fields = ["id", "numero", "capacidad", "token"]
+        fields = ["id", "numero", "capacidad", "token", "cuenta_actual"]
 
 
 class ItemPedidoSerializer(serializers.ModelSerializer):

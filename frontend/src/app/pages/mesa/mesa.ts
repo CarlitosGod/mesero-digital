@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, ElementRef, OnInit, computed, inject, input, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { map, switchMap, timer } from 'rxjs';
+import { EMPTY, Subject, catchError, filter, fromEvent, map, merge, switchMap, timer } from 'rxjs';
 
 import { CarritoService } from '../../core/carrito.service';
 import { ClienteService } from '../../core/cliente.service';
@@ -11,6 +11,13 @@ import { Categoria, CuentaMesa, EstadoPedido, Mesa, Pedido, Plato, TipoLlamado }
 import { reducirMovimiento } from '../../core/movimiento';
 
 type Vista = 'carta' | 'cuenta';
+
+const CUENTA_VACIA: CuentaMesa = { pedidos: [], total: '0', llamados_pendientes: [] };
+
+/** El servidor responde así cuando el código de la visita ya no es el de la mesa (ya se cobró). */
+function esCuentaCerrada(err: unknown): boolean {
+  return err instanceof HttpErrorResponse && err.status === 409 && err.error?.detail === 'cuenta_cerrada';
+}
 
 // Pasos que ve el cliente en "Mi cuenta". Es una secuencia real, por eso se muestra como progreso.
 const PASOS: { estado: EstadoPedido; texto: string }[] = [
@@ -43,7 +50,13 @@ export class MesaPage implements OnInit {
   readonly ultimoEnviado = signal<number | null>(null);
   readonly mesa = signal<Mesa | null>(null);
   readonly categorias = signal<Categoria[]>([]);
-  readonly cuenta = signal<CuentaMesa>({ pedidos: [], total: '0', llamados_pendientes: [] });
+  readonly cuenta = signal<CuentaMesa>(CUENTA_VACIA);
+  // Código de la visita, guardado por mesa en sessionStorage. Sin él no se consulta la cuenta.
+  private readonly codigo = signal<string | null>(null);
+  // La mesa se cobró: este celular ya no ve la cuenta hasta empezar un pedido nuevo
+  readonly cuentaCerrada = signal(false);
+  // Para consultar la cuenta ya mismo, sin esperar al siguiente ciclo
+  private readonly refrescar$ = new Subject<void>();
   readonly vista = signal<Vista>('carta');
   readonly carritoAbierto = signal(false);
   readonly enviando = signal(false);
@@ -69,29 +82,87 @@ export class MesaPage implements OnInit {
   );
 
   ngOnInit(): void {
-    this.api.mesa(this.token()).subscribe({
-      next: (mesa) => this.mesa.set(mesa),
-      error: () => this.error.set('Este código QR no corresponde a ninguna mesa activa.'),
-    });
-
+    this.cargarMesa();
     this.recargarCarta();
 
-    // Consulta la cuenta cada 10 segundos para que el cliente vea cómo avanza su pedido.
-    timer(0, 10_000)
+    // Consulta la cuenta cada 10 segundos para que el cliente vea cómo avanza su pedido, y
+    // también apenas la página vuelve a verse (por ejemplo, al desbloquear el celular).
+    const alVolver$ = fromEvent(document, 'visibilitychange').pipe(filter(() => document.visibilityState === 'visible'));
+    merge(timer(0, 10_000), alVolver$, this.refrescar$)
       .pipe(
+        filter(() => this.codigo() !== null && !this.cuentaCerrada()),
         switchMap(() => {
           const pedidaEn = Date.now();
-          return this.api.cuenta(this.token()).pipe(map((c) => ({ c, pedidaEn })));
+          const codigo = this.codigo()!;
+          return this.api.cuenta(this.token(), codigo).pipe(
+            map((c) => ({ c, pedidaEn, codigo })),
+            // El error se atrapa aquí adentro: si llegara al subscribe terminaría el polling
+            // para siempre (celular bloqueado, cambio de red...) y la cuenta se quedaría congelada.
+            catchError((err) => {
+              if (esCuentaCerrada(err)) this.mostrarCuentaCerrada();
+              return EMPTY;
+            }),
+          );
         }),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe({
-        next: ({ c, pedidaEn }) => {
-          this.cuenta.set(c);
-          this.sincronizarLlamados(c.llamados_pendientes, pedidaEn);
-        },
-        error: () => {},
+      .subscribe(({ c, pedidaEn, codigo }) => {
+        if (codigo !== this.codigo()) return; // respuesta de una visita anterior
+        this.cuenta.set(c);
+        this.sincronizarLlamados(c.llamados_pendientes, pedidaEn);
       });
+  }
+
+  private get claveCodigo(): string {
+    return `mesero-cuenta-${this.token()}`;
+  }
+
+  /**
+   * Carga la mesa y fija el código de la visita. Si este celular ya tenía guardado uno, se usa
+   * ese: si es de una visita que ya se cobró, se muestra la cuenta cerrada sin pedir nada.
+   */
+  private cargarMesa(): void {
+    this.api.mesa(this.token()).subscribe({
+      next: (mesa) => {
+        this.mesa.set(mesa);
+        let codigo = sessionStorage.getItem(this.claveCodigo);
+        if (!codigo) {
+          codigo = mesa.cuenta_actual;
+          sessionStorage.setItem(this.claveCodigo, codigo);
+        }
+        this.codigo.set(codigo);
+        if (codigo !== mesa.cuenta_actual) {
+          this.mostrarCuentaCerrada();
+          return;
+        }
+        this.refrescar$.next();
+      },
+      error: () => this.error.set('Este código QR no corresponde a ninguna mesa activa.'),
+    });
+  }
+
+  /** Borra de la pantalla todo lo de la visita que se cobró. */
+  private mostrarCuentaCerrada(): void {
+    this.cuentaCerrada.set(true);
+    this.cuenta.set(CUENTA_VACIA);
+    this.carrito.vaciar();
+    this.nota = '';
+    this.carritoAbierto.set(false);
+    this.llamadosEnviados.set([]);
+    this.llamadosEnVuelo.clear();
+    this.llamadosConfirmadosEn.clear();
+    this.cancelando.set(null);
+    this.errorCancelacion.set(null);
+    this.ultimoEnviado.set(null);
+  }
+
+  /** "Empezar un pedido nuevo": olvida el código viejo y toma el de la visita actual. */
+  empezarDeNuevo(): void {
+    sessionStorage.removeItem(this.claveCodigo);
+    this.codigo.set(null);
+    this.cuentaCerrada.set(false);
+    this.vista.set('carta');
+    this.cargarMesa();
   }
 
   pasoActual(estado: EstadoPedido): number {
@@ -103,10 +174,11 @@ export class MesaPage implements OnInit {
   }
 
   enviarPedido(): void {
-    if (this.carrito.items().length === 0 || this.enviando()) return;
+    const codigo = this.codigo();
+    if (this.carrito.items().length === 0 || this.enviando() || !codigo) return;
     this.enviando.set(true);
 
-    this.api.enviarPedido(this.token(), this.carrito.items(), this.nota).subscribe({
+    this.api.enviarPedido(this.token(), codigo, this.carrito.items(), this.nota).subscribe({
       next: (pedido) => {
         this.carrito.vaciar();
         this.nota = '';
@@ -126,6 +198,10 @@ export class MesaPage implements OnInit {
       },
       error: (err: HttpErrorResponse) => {
         this.enviando.set(false);
+        if (esCuentaCerrada(err)) {
+          this.mostrarCuentaCerrada();
+          return;
+        }
         this.mostrarAviso(this.mensajeDeError(err));
         // Lo más común es que la cocina haya agotado un plato mientras el cliente elegía:
         // se recarga la carta y se saca ese plato del carrito.
@@ -188,9 +264,10 @@ export class MesaPage implements OnInit {
   }
 
   confirmarCancelacion(pedido: Pedido): void {
-    if (!this.motivoValido() || this.enviandoCancelacion()) return;
+    const codigo = this.codigo();
+    if (!this.motivoValido() || this.enviandoCancelacion() || !codigo) return;
     this.enviandoCancelacion.set(true);
-    this.api.cancelarPedido(this.token(), pedido.id, this.motivoCancelacion.trim()).subscribe({
+    this.api.cancelarPedido(this.token(), codigo, pedido.id, this.motivoCancelacion.trim()).subscribe({
       next: (cancelado) => {
         this.enviandoCancelacion.set(false);
         this.cancelando.set(null);
@@ -200,6 +277,10 @@ export class MesaPage implements OnInit {
       error: (err: HttpErrorResponse) => {
         this.enviandoCancelacion.set(false);
         this.cancelando.set(null);
+        if (esCuentaCerrada(err)) {
+          this.mostrarCuentaCerrada();
+          return;
+        }
         // Si la cocina se adelantó, el servidor manda el pedido con su estado real
         if (err.error?.pedido) this.reemplazarPedido(err.error.pedido as Pedido);
         this.errorCancelacion.set({
@@ -224,19 +305,24 @@ export class MesaPage implements OnInit {
   }
 
   llamar(tipo: TipoLlamado): void {
-    if (this.yaLlamado(tipo)) return;
+    const codigo = this.codigo();
+    if (this.yaLlamado(tipo) || !codigo) return;
     // Se marca de una vez para que el cliente vea respuesta sin esperar a la siguiente consulta.
     this.llamadosEnVuelo.add(tipo);
     this.llamadosEnviados.update((l) => [...l, tipo]);
-    this.api.llamar(this.token(), tipo).subscribe({
+    this.api.llamar(this.token(), codigo, tipo).subscribe({
       next: () => {
         this.llamadosEnVuelo.delete(tipo);
         this.llamadosConfirmadosEn.set(tipo, Date.now());
         this.mostrarAviso(tipo === 'cuenta' ? 'Ya te llevan la cuenta' : 'Un mesero viene en camino');
       },
-      error: () => {
+      error: (err: HttpErrorResponse) => {
         this.llamadosEnVuelo.delete(tipo);
         this.llamadosEnviados.update((l) => l.filter((t) => t !== tipo));
+        if (esCuentaCerrada(err)) {
+          this.mostrarCuentaCerrada();
+          return;
+        }
         this.mostrarAviso('No se pudo enviar el aviso. Revisa tu conexión e intenta de nuevo.');
       },
     });

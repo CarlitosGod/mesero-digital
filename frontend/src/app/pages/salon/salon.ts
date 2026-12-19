@@ -2,7 +2,7 @@ import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { forkJoin, switchMap, timer } from 'rxjs';
+import { EMPTY, catchError, forkJoin, switchMap, timer } from 'rxjs';
 
 import { AvisosPersonal, AvisosPila, nuevosDesde } from '../../core/avisos';
 import { Llamado, Pedido, ResumenMesa } from '../../core/models';
@@ -37,8 +37,11 @@ export class Salon implements OnInit {
     // forkJoin espera las dos peticiones y entrega ambos resultados juntos
     timer(0, 5_000)
       .pipe(
+        // Si una consulta falla se salta y se reintenta en la siguiente (sin terminar el polling)
         switchMap(() =>
-          forkJoin({ mesas: this.api.mesas(), llamados: this.api.llamados(), activos: this.api.pedidosActivos() }),
+          forkJoin({ mesas: this.api.mesas(), llamados: this.api.llamados(), activos: this.api.pedidosActivos() }).pipe(
+            catchError(() => EMPTY),
+          ),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
