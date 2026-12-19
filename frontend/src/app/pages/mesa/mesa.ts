@@ -111,6 +111,15 @@ export class MesaPage implements OnInit {
         this.cuenta.set(c);
         this.sincronizarLlamados(c.llamados_pendientes, pedidaEn);
       });
+
+    // La carta también se vuelve a pedir: así lo que cambie Gestión (precios, platos nuevos
+    // o no disponibles) llega al celular sin recargar la página.
+    merge(timer(10_000, 10_000), alVolver$)
+      .pipe(
+        switchMap(() => this.api.menu().pipe(catchError(() => EMPTY))),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((cats) => this.aplicarCarta(cats));
   }
 
   private get claveCodigo(): string {
@@ -339,10 +348,16 @@ export class MesaPage implements OnInit {
   }
 
   private recargarCarta(): void {
-    this.api.menu().subscribe((cats) => {
-      this.categorias.set(cats);
-      this.carrito.quitarNoDisponibles(new Set(cats.flatMap((c) => c.platos.map((p) => p.id))));
-    });
+    this.api.menu().subscribe((cats) => this.aplicarCarta(cats));
+  }
+
+  private aplicarCarta(cats: Categoria[]): void {
+    // Si no cambió nada no se toca la lista (evita volver a pintar la carta cada 10 segundos)
+    if (JSON.stringify(cats) === JSON.stringify(this.categorias())) return;
+    this.categorias.set(cats);
+    const platos = cats.flatMap((c) => c.platos);
+    this.carrito.quitarNoDisponibles(new Set(platos.map((p) => p.id)));
+    this.carrito.actualizarPlatos(platos);
   }
 
   private mostrarAviso(texto: string): void {

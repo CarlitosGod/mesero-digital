@@ -1,0 +1,184 @@
+<div class="gestion-columnas">
+  <!-- Platos de la carta, agrupados como los ve el cliente -->
+  <section aria-labelledby="t-platos">
+    <div class="gestion-cab">
+      <h2 id="t-platos">Platos</h2>
+      @if (puedeEditar()) {
+        <button class="btn" (click)="abrirNuevo()" [disabled]="categorias().length === 0">Nuevo plato</button>
+      }
+    </div>
+
+    @for (g of grupos(); track g.categoria.id) {
+      <div class="gestion-grupo">
+        <h3>{{ g.categoria.nombre }}</h3>
+        @for (plato of g.platos; track plato.id) {
+          <div class="fila-plato" [class.no-disponible]="!plato.disponible">
+            <div class="fila-plato-info">
+              <strong>{{ plato.nombre }}</strong>
+              <span class="suave">
+                <span class="precio">{{ plato.precio | currency: 'COP' : 'symbol-narrow' : '1.0-0' }}</span>
+                · {{ plato.tiempo_preparacion }} min
+              </span>
+            </div>
+            <button
+              class="interruptor"
+              role="switch"
+              [attr.aria-checked]="plato.disponible"
+              [attr.aria-label]="'Disponible: ' + plato.nombre"
+              [disabled]="!puedeEditar() || guardandoDisponible() === plato.id"
+              (click)="alternarDisponible(plato)"
+            >
+              <span class="interruptor-pista" aria-hidden="true"></span>
+              <span class="interruptor-texto">{{ plato.disponible ? 'Disponible' : 'No disponible' }}</span>
+            </button>
+            @if (puedeEditar()) {
+              <button class="btn-texto" (click)="abrirEdicion(plato)" [attr.aria-label]="'Editar ' + plato.nombre">Editar</button>
+            }
+          </div>
+        } @empty {
+          <p class="suave fila-vacia">Sin platos en esta categoría.</p>
+        }
+      </div>
+    } @empty {
+      @if (cargado()) {
+        <p class="suave">Todavía no hay categorías. Crea la primera para empezar la carta.</p>
+      } @else {
+        <p class="suave cargando">Cargando la carta…</p>
+      }
+    }
+  </section>
+
+  <!-- Categorías: crear, renombrar y ordenar -->
+  <section class="gestion-lateral" aria-labelledby="t-categorias">
+    <h2 id="t-categorias">Categorías</h2>
+    <p class="suave">El orden de esta lista es el orden de la carta del cliente.</p>
+    <ol class="lista-categorias">
+      @for (c of categoriasOrdenadas(); track c.id; let primero = $first; let ultimo = $last) {
+        <li>
+          @if (renombrando() === c.id) {
+            <label class="sr-only" [for]="'cat-nombre-' + c.id">Nombre de la categoría</label>
+            <input [id]="'cat-nombre-' + c.id" [(ngModel)]="nombreCategoria" (keyup.enter)="guardarNombre(c)" />
+            <button class="btn" (click)="guardarNombre(c)">Guardar</button>
+            <button class="btn-texto" (click)="renombrando.set(null)">Volver</button>
+          } @else {
+            <span class="categoria-nombre">
+              {{ c.nombre }} <span class="suave">· {{ c.cantidad_platos }}</span>
+            </span>
+            @if (puedeEditar()) {
+              <span class="categoria-acciones">
+                <button class="btn-icono" [disabled]="primero" (click)="mover(c, -1)" [attr.aria-label]="'Subir ' + c.nombre">↑</button>
+                <button class="btn-icono" [disabled]="ultimo" (click)="mover(c, 1)" [attr.aria-label]="'Bajar ' + c.nombre">↓</button>
+                <button class="btn-texto" (click)="empezarRenombrar(c)">Renombrar</button>
+                @if (c.cantidad_platos === 0) {
+                  <button class="btn-texto texto-peligro" (click)="borrarCategoria(c)">Borrar</button>
+                }
+              </span>
+            }
+          }
+        </li>
+      }
+    </ol>
+    @if (puedeEditar()) {
+      <div class="nueva-categoria">
+        <label class="sr-only" for="nueva-categoria">Nueva categoría</label>
+        <input id="nueva-categoria" placeholder="Nueva categoría, ej: Sopas" [(ngModel)]="nuevaCategoria" (keyup.enter)="crearCategoria()" />
+        <button class="btn-claro" (click)="crearCategoria()">Crear</button>
+      </div>
+    }
+    @if (errorCategoria()) {
+      <p class="error" role="alert">{{ errorCategoria() }}</p>
+    }
+  </section>
+</div>
+
+@if (formAbierto()) {
+  <div class="fondo" animate.enter="fundido-entrada" animate.leave="fundido-salida" (click)="cerrarFormulario()"></div>
+  <aside class="panel panel-plato" animate.leave="panel-salida" role="dialog" aria-modal="true" aria-labelledby="t-form-plato">
+    <h2 id="t-form-plato">{{ editando() ? 'Editar ' + editando()!.nombre : 'Nuevo plato' }}</h2>
+
+    <form class="form-plato" (ngSubmit)="guardar()" novalidate>
+      <label>
+        Nombre
+        <input name="nombre" [(ngModel)]="borrador.nombre" maxlength="120" [attr.aria-invalid]="!!errores()['nombre']" />
+        @if (errores()['nombre']) { <span class="error">{{ errores()['nombre'] }}</span> }
+      </label>
+
+      <label>
+        Categoría
+        <select name="categoria" [(ngModel)]="borrador.categoria" [attr.aria-invalid]="!!errores()['categoria']">
+          @for (c of categoriasOrdenadas(); track c.id) {
+            <option [ngValue]="c.id">{{ c.nombre }}</option>
+          }
+        </select>
+        @if (errores()['categoria']) { <span class="error">{{ errores()['categoria'] }}</span> }
+      </label>
+
+      <div class="form-fila">
+        <label>
+          Precio (COP)
+          <input name="precio" type="number" inputmode="numeric" min="1" step="100" [(ngModel)]="borrador.precio" [attr.aria-invalid]="!!errores()['precio']" />
+          @if (errores()['precio']) { <span class="error">{{ errores()['precio'] }}</span> }
+        </label>
+        <label>
+          Tiempo (minutos)
+          <input
+            name="tiempo"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            max="180"
+            [(ngModel)]="borrador.tiempo_preparacion"
+            [attr.aria-invalid]="!!errores()['tiempo_preparacion']"
+          />
+          @if (errores()['tiempo_preparacion']) { <span class="error">{{ errores()['tiempo_preparacion'] }}</span> }
+        </label>
+      </div>
+
+      <label>
+        Descripción <span class="suave">(opcional)</span>
+        <textarea name="descripcion" rows="2" [(ngModel)]="borrador.descripcion"></textarea>
+        @if (errores()['descripcion']) { <span class="error">{{ errores()['descripcion'] }}</span> }
+      </label>
+
+      <label>
+        Imagen <span class="suave">(dirección web, opcional)</span>
+        <input name="imagen" type="url" placeholder="https://…" [(ngModel)]="borrador.imagen_url" [attr.aria-invalid]="!!errores()['imagen_url']" />
+        @if (errores()['imagen_url']) { <span class="error">{{ errores()['imagen_url'] }}</span> }
+      </label>
+
+      <label class="check">
+        <input name="disponible" type="checkbox" [(ngModel)]="borrador.disponible" />
+        Disponible en la carta
+      </label>
+
+      @if (errorGeneral()) {
+        <p class="error" role="alert">{{ errorGeneral() }}</p>
+      }
+
+      <button class="btn btn-grande" [disabled]="guardando()">
+        {{ guardando() ? 'Guardando…' : editando() ? 'Guardar cambios' : 'Agregar a la carta' }}
+      </button>
+    </form>
+
+    @if (editando(); as plato) {
+      @if (plato.fue_pedido) {
+        <p class="suave">Este plato ya aparece en pedidos, así que no se puede borrar. Si ya no lo ofreces, márcalo como no disponible.</p>
+      } @else if (confirmandoBorrar()) {
+        <div class="confirmar">
+          <p>¿Borrar {{ plato.nombre }} de la carta?</p>
+          <button class="btn-peligro" [disabled]="guardando()" (click)="borrar()">Sí, borrar</button>
+          <button class="btn-texto" (click)="confirmandoBorrar.set(false)">No</button>
+        </div>
+      } @else {
+        <button class="btn-texto texto-peligro" (click)="confirmandoBorrar.set(true)">Borrar plato</button>
+      }
+    }
+    <button class="btn-texto" (click)="cerrarFormulario()">Cerrar</button>
+  </aside>
+}
+
+<div class="aviso" role="status" aria-live="polite">
+  @if (aviso()) {
+    <p>{{ aviso() }}</p>
+  }
+</div>

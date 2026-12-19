@@ -17,5 +17,11 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./pages/salon/salon').then((m) => m.Salon),
   },
+  {
+    // Todo el personal entra; quien no es administrador la ve en solo lectura
+    path: 'gestion',
+    canActivate: [authGuard],
+    loadComponent: () => import('./pages/gestion/gestion').then((m) => m.Gestion),
+  },
   { path: '**', redirectTo: '' },
 ];

@@ -100,3 +100,57 @@ export interface ItemCarrito {
   cantidad: number;
   comentario: string;
 }
+
+// ---------------------------------------------------------------------------
+// Gestión (/api/gestion/)
+// ---------------------------------------------------------------------------
+
+export interface CategoriaGestion {
+  id: number;
+  nombre: string;
+  orden: number;
+  cantidad_platos: number;
+}
+
+export interface PlatoGestion {
+  id: number;
+  categoria: number;
+  categoria_nombre: string;
+  nombre: string;
+  descripcion: string;
+  precio: string;
+  tiempo_preparacion: number;
+  imagen_url: string;
+  disponible: boolean;
+  fue_pedido: boolean; // si ya se pidió no se puede borrar, solo marcar no disponible
+}
+
+// Lo que se manda al crear o editar un plato
+export type PlatoBorrador = Omit<PlatoGestion, 'id' | 'categoria_nombre' | 'fue_pedido'>;
+
+export interface MesaGestion {
+  id: number;
+  numero: number;
+  capacidad: number;
+  activa: boolean;
+  token: string;
+}
+
+export interface Perfil {
+  username: string;
+  es_administrador: boolean;
+}
+
+export interface Estadisticas {
+  desde: string; // AAAA-MM-DD
+  hasta: string;
+  resumen: { total: string; pedidos: number; ticket_promedio: string };
+  por_dia: { fecha: string; pedidos: number; ingresos: string }[];
+  por_dia_semana: { dia: string; pedidos: number }[];
+  por_hora: { hora: number; pedidos: number }[];
+  platos_mas_pedidos: { plato: number; nombre: string; cantidad: number; ingresos: string }[];
+  cancelaciones: {
+    cantidad: number;
+    recientes: { id: number; mesa_numero: number; fecha: string; cancelado_por: CanceladoPor | ''; motivo: string }[];
+  };
+}

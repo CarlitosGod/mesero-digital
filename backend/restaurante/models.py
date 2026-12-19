@@ -83,6 +83,9 @@ class Pedido(models.Model):
     # Pagado = la cuenta de la mesa ya se cerró. Un pedido cancelado también se "cierra" al cobrar
     # la mesa (para que no le aparezca al siguiente cliente), pero nunca suma al total.
     pagado = models.BooleanField(default=False)
+    # Pedidos falsos que crea generar_historial_demo para que las estadísticas tengan datos.
+    # Ese comando borra y vuelve a crear solo estos; reiniciar_demo no los toca.
+    es_historial = models.BooleanField(default=False, editable=False)
     creado = models.DateTimeField(auto_now_add=True)
     actualizado = models.DateTimeField(auto_now=True)
 

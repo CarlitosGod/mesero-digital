@@ -13,6 +13,7 @@ import { AuthService } from './auth.service';
       <nav aria-label="Pantallas del personal">
         <a routerLink="/salon" routerLinkActive="activo" ariaCurrentWhenActive="page">Salón</a>
         <a routerLink="/cocina" routerLinkActive="activo" ariaCurrentWhenActive="page">Cocina</a>
+        <a routerLink="/gestion" routerLinkActive="activo" ariaCurrentWhenActive="page">Gestión</a>
         <button class="btn-texto" (click)="auth.logout()">Salir</button>
       </nav>
     </header>

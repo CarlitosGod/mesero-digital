@@ -49,6 +49,13 @@ export class CarritoService {
     return fuera.map((i) => i.plato.nombre);
   }
 
+  /** Pone al día los platos del carrito (por ejemplo, si cambió el precio en la carta). */
+  actualizarPlatos(platos: Plato[]): void {
+    const porId = new Map(platos.map((p) => [p.id, p]));
+    if (!this.items().some((i) => porId.has(i.plato.id) && porId.get(i.plato.id) !== i.plato)) return;
+    this.items.update((items) => items.map((i) => ({ ...i, plato: porId.get(i.plato.id) ?? i.plato })));
+  }
+
   vaciar(): void {
     this.items.set([]);
   }

@@ -18,6 +18,7 @@ from rest_framework.mixins import ListModelMixin, UpdateModelMixin
 from rest_framework.viewsets import GenericViewSet, ReadOnlyModelViewSet
 
 from .models import Categoria, Llamado, Mesa, Pedido, Plato
+from .permisos import es_administrador
 from .serializers import (
     CancelacionClienteSerializer,
     CategoriaSerializer,
@@ -180,6 +181,7 @@ class PedidoStaffViewSet(ReadOnlyModelViewSet):
                 estado=Pedido.Estado.CANCELADO,
                 cancelado_por=Pedido.CanceladoPor.CLIENTE,
                 actualizado__gte=timezone.now() - MINUTOS_CANCELACIONES_RECIENTES,
+                es_historial=False,
             )
         return qs
 
@@ -308,4 +310,5 @@ class MesaStaffViewSet(ReadOnlyModelViewSet):
 @api_view(["GET"])
 @permission_classes([IsAdminUser])
 def yo(request):
-    return Response({"username": request.user.username})
+    # es_administrador: el frontend muestra los botones de crear, editar y borrar en Gestión
+    return Response({"username": request.user.username, "es_administrador": es_administrador(request.user)})

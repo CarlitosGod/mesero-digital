@@ -13,8 +13,9 @@ Backend en Django + Django REST Framework, frontend en Angular 22.
 **https://cjurbano2001.pythonanywhere.com**
 
 - Vista del cliente: entra a Salón, abre el QR de cualquier mesa y pide desde ahí (o escanéalo con el celular).
-- Cocina y salón: entra con el usuario **`demo`** y la clave **`demo1234`**. Es personal del restaurante, no administrador.
+- Cocina, salón y gestión: entra con el usuario **`demo`** y la clave **`demo1234`**. Es personal del restaurante, no administrador: en Gestión ve la carta, las mesas y las estadísticas en solo lectura.
 - Es un demo compartido: lo que pidas lo ven los demás visitantes. Se limpia de vez en cuando con `python manage.py reiniciar_demo`.
+- Las estadísticas muestran un historial de pedidos de ejemplo de los últimos 60 días, creado con `python manage.py generar_historial_demo`.
 
 Corre en el plan gratis de [PythonAnywhere](https://www.pythonanywhere.com/): Django entrega la API y el frontend de Angular ya compilado desde la misma dirección.
 
@@ -68,7 +69,11 @@ python manage.py migrate
 python manage.py collectstatic --noinput
 python manage.py createsuperuser
 python manage.py cargar_demo
+python manage.py crear_gerente
+python manage.py generar_historial_demo
 ```
+
+`crear_gerente` muestra una sola vez la clave del administrador de Gestión: guárdala en ese momento.
 
 ## Cómo funciona
 
@@ -78,8 +83,24 @@ python manage.py cargar_demo
 4. El cliente ve el estado de cada pedido en la pestaña Mi cuenta, que se actualiza sola cada 10 segundos.
 5. Si el cliente toca "Llamar mesero" o "Pedir cuenta", el aviso sale en la pantalla de salón (`/salon`).
 6. Desde salón se cobra la mesa, lo que marca sus pedidos como pagados y la deja libre.
+7. En Gestión (`/gestion`) el administrador maneja la carta, las categorías y las mesas, y ve las estadísticas de ventas.
 
-La carta, las mesas y los precios se manejan desde el admin de Django (`/admin`).
+## Gestión y permisos
+
+Hay dos niveles de personal:
+
+- **Administrador**: un superusuario o un miembro del grupo `Administradores` (lo crea una migración). En Gestión puede crear, editar y borrar.
+- **Personal normal** (`is_staff`, como `demo`): cocina y salón, y Gestión en solo lectura. Los botones de cambios no aparecen y la API responde 403.
+
+Gestión tiene tres pestañas:
+
+- **Carta**: platos por categoría con un interruptor de disponible, formulario para crear o editar platos y orden de las categorías. Un plato que ya se pidió no se puede borrar (los pedidos lo guardan); se marca como no disponible. Los cambios le llegan al cliente en la siguiente consulta, sin recargar.
+- **Mesas**: crear, activar o desactivar, borrar y ver o imprimir el QR. Solo se borra una mesa que nunca tuvo pedidos; si ya tuvo, se desactiva.
+- **Estadísticas**: ventas por día, pedidos por día de la semana y por hora, platos más pedidos, ticket promedio y cancelaciones, en 7, 30, 90 días o un rango propio. Cuentan solo pedidos no cancelados y agrupan las fechas en hora de Colombia.
+
+Para tener un administrador sin darle el superusuario, `python manage.py crear_gerente` crea (o actualiza) el usuario `gerente` dentro del grupo `Administradores`. La clave sale de la variable `GERENTE_PASSWORD`; si no está, el comando genera una y la muestra una sola vez. Si el usuario ya existe no le cambia la clave, salvo con `--nueva-clave`.
+
+El admin de Django (`/admin`) sigue disponible para el superusuario.
 
 ## Estructura
 
@@ -93,7 +114,9 @@ backend/                 Django
     tests.py
     management/commands/
       cargar_demo.py     mesas, carta y usuario demo
-      reiniciar_demo.py  borra pedidos y llamados para limpiar el demo
+      reiniciar_demo.py  borra los pedidos y llamados abiertos para limpiar el demo
+      generar_historial_demo.py  pedidos de ejemplo de los últimos 60 días para las estadísticas
+      crear_gerente.py   usuario administrador de Gestión
 
 scripts/
   desplegar_pythonanywhere.py   compila Angular y despliega en PythonAnywhere
@@ -105,6 +128,7 @@ frontend/                Angular
       mesa/              vista del cliente
       cocina/            tablero de la cocina
       salon/             mesas, llamados, cobro y QR
+      gestion/           carta, mesas y estadísticas del administrador
       login/
       inicio/
 ```
@@ -192,6 +216,10 @@ Los QR de las mesas toman la dirección con la que abriste la página de Salón.
 | GET | `/api/staff/llamados/` | personal | llamados sin atender |
 | POST | `/api/staff/llamados/<id>/atender/` | personal | marca el llamado como atendido |
 | GET | `/api/staff/mesas/` | personal | resumen de cada mesa |
+| GET, POST | `/api/gestion/categorias/` | personal lee, administrador cambia | categorías (`PATCH` y `DELETE` en `<id>/`; solo se borra si no tiene platos) |
+| GET, POST | `/api/gestion/platos/` | personal lee, administrador cambia | todos los platos (`PATCH` y `DELETE` en `<id>/`; no se borra si ya se pidió) |
+| GET, POST | `/api/gestion/mesas/` | personal lee, administrador cambia | mesas (`PATCH` en `<id>/` para activar o desactivar; `DELETE` solo si nunca tuvo pedidos) |
+| GET | `/api/gestion/estadisticas/?desde=&hasta=` | personal | estadísticas del rango (por defecto, los últimos 30 días) |
 | POST | `/api/staff/mesas/<id>/cerrar/` | personal | cobra la mesa |
 
 Las rutas de la cuenta del cliente (`pedidos/`, `pedidos/<id>/cancelar/` y `llamar/`) piden el encabezado `X-Cuenta` con el `cuenta_actual` que devuelve `/api/mesas/<token>/`. Ese código cambia cada vez que se cobra la mesa; con uno viejo responden `409 {"detail": "cuenta_cerrada"}` y no devuelven pedidos. Así el cliente anterior no ve lo que piden quienes se sientan después.
@@ -223,10 +251,11 @@ Si estás leyendo el código para aprender, estos son los puntos donde se ve cad
 | `DJANGO_HTTPS` | apagado; con `1` las cookies del admin solo viajan por https |
 | `FRONTEND_URL` | `http://localhost:4200` (se usa en el QR y en CORS) |
 | `DEMO_PASSWORD` | `demo1234`; clave del usuario `demo` que crea `cargar_demo` |
+| `GERENTE_PASSWORD` | sin valor; si no está, `crear_gerente` genera una clave y la muestra una vez |
 
 También se pueden poner en `backend/.env` (una por línea, `NOMBRE=valor`). Ese archivo no se sube a GitHub, y las variables que ya estén definidas en el sistema tienen prioridad.
 
-Para entrar al admin de Django (`/admin`) y editar la carta y las mesas, crea tu propio superusuario con `python manage.py createsuperuser`.
+Para entrar al admin de Django (`/admin`) crea tu propio superusuario con `python manage.py createsuperuser`. La carta y las mesas también se manejan desde Gestión.
 
 ## Ideas para seguir
 
